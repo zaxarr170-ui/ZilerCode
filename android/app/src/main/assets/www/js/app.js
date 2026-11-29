@@ -621,6 +621,17 @@
 
   /* ---------- Провайдер ---------- */
 
+  function updateGeminiHelp() {
+    const preset = document.getElementById("prov-preset").value;
+    document.getElementById("gemini-help").classList.toggle("hidden", preset !== "gemini");
+  }
+
+  function clearProvModels() {
+    const box = document.getElementById("prov-models");
+    box.textContent = "";
+    box.classList.add("hidden");
+  }
+
   function openProviderModal() {
     const p = state.settings.provider;
     document.getElementById("prov-preset").value = p.preset || "openrouter";
@@ -630,6 +641,8 @@
     const status = document.getElementById("prov-status");
     status.textContent = "";
     status.className = "prov-status";
+    clearProvModels();
+    updateGeminiHelp();
     document.getElementById("provider-modal").classList.remove("hidden");
   }
 
@@ -644,6 +657,8 @@
     const status = document.getElementById("prov-status");
     status.textContent = "";
     status.className = "prov-status";
+    clearProvModels();
+    updateGeminiHelp();
   }
 
   function saveProvider() {
@@ -691,6 +706,82 @@
       status.classList.add("ok");
     } catch (e) {
       status.textContent = "Не удалось: " + e.message;
+      status.classList.add("err");
+    }
+  }
+
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  async function checkKeyModels() {
+    const status = document.getElementById("prov-status");
+    const base = document.getElementById("prov-base").value.trim().replace(/\/+$/, "");
+    const key = document.getElementById("prov-key").value.trim();
+    const box = document.getElementById("prov-models");
+
+    clearProvModels();
+    if (!base) {
+      status.textContent = "Сначала укажи Base URL.";
+      status.className = "prov-status err";
+      return;
+    }
+
+    status.textContent = "Проверяю модели по API-ключу…";
+    status.className = "prov-status";
+
+    try {
+      const res = await fetch(base + "/models", {
+        headers: key ? { Authorization: "Bearer " + key } : {},
+      });
+      if (!res.ok) {
+        let detail = "HTTP " + res.status;
+        try {
+          const err = await res.json();
+          detail = err?.error?.message || err?.error?.status || detail;
+        } catch { /* ignore */ }
+        throw new Error(detail);
+      }
+      const data = await res.json();
+      const models = Array.isArray(data.data) ? data.data : [];
+      if (!models.length) {
+        status.textContent = "Ключ работает, но список моделей пуст.";
+        status.classList.add("ok");
+        return;
+      }
+
+      const current = document.getElementById("prov-model").value.trim();
+      models
+        .slice()
+        .sort((a, b) => String(a.id || "").localeCompare(String(b.id || "")))
+        .slice(0, 80)
+        .forEach((m) => {
+          const id = String(m.id || m.name || "").trim();
+          if (!id) return;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "prov-model-item";
+          const name = String(m.display_name || m.name || id);
+          btn.innerHTML = `<span>${escapeHtml(name)}</span><span class="model-id">${escapeHtml(id)}</span>`;
+          if (id === current) btn.style.borderColor = "var(--accent)";
+          btn.addEventListener("click", () => {
+            document.getElementById("prov-model").value = id;
+            status.textContent = "Выбрана модель: " + id;
+            status.className = "prov-status ok";
+          });
+          box.appendChild(btn);
+        });
+
+      box.classList.remove("hidden");
+      status.textContent = `Найдено моделей: ${models.length}. Тапни по модели, чтобы выбрать.`;
+      status.classList.add("ok");
+    } catch (e) {
+      status.textContent = "Не удалось проверить модели: " + e.message;
       status.classList.add("err");
     }
   }
@@ -852,6 +943,7 @@
     // Провайдер
     document.getElementById("row-provider").addEventListener("click", openProviderModal);
     document.getElementById("prov-preset").addEventListener("change", (e) => applyPreset(e.target.value));
+    document.getElementById("prov-check-models").addEventListener("click", checkKeyModels);
     document.getElementById("prov-save").addEventListener("click", saveProvider);
     document.getElementById("prov-test").addEventListener("click", testProvider);
     document.getElementById("prov-clear").addEventListener("click", clearProvider);

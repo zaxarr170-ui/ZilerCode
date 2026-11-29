@@ -246,6 +246,19 @@
           </select>
         </label>
 
+        <div id="gemini-help" class="help-box hidden">
+          <div class="help-title">Инструкция по подключению API-ключа Gemini Google</div>
+          <ol class="help-steps">
+            <li>Открой <strong>Google AI Studio</strong>: <span class="help-link">aistudio.google.com/apikey</span></li>
+            <li>Войди в свой Google-аккаунт.</li>
+            <li>Нажми <strong>Create API key</strong> (или «Создать ключ API»).</li>
+            <li>Выбери проект или создай новый — ключ появится на экране.</li>
+            <li>Скопируй ключ и вставь в поле «API-ключ» ниже.</li>
+            <li>Нажми <strong>«Проверить модели API-ключа»</strong>, выбери рабочую модель и сохрани.</li>
+          </ol>
+          <p class="help-note">Base URL для Gemini уже подставлен. Если модель выдаёт 404/503 — выбери другую из списка проверенных моделей.</p>
+        </div>
+
         <label class="field">
           <span>Base URL</span>
           <input id="prov-base" type="url" placeholder="https://openrouter.ai/api/v1" autocomplete="off">
@@ -253,8 +266,13 @@
 
         <label class="field">
           <span>API-ключ</span>
-          <input id="prov-key" type="password" placeholder="sk-or-…" autocomplete="off">
+          <div class="field-row">
+            <input id="prov-key" type="password" placeholder="sk-or-…" autocomplete="off">
+            <button id="prov-check-models" type="button" class="small-btn">Проверить модели</button>
+          </div>
         </label>
+
+        <div id="prov-models" class="prov-models hidden"></div>
 
         <label class="field">
           <span>ID модели</span>

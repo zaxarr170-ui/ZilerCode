@@ -606,6 +606,75 @@ button, input, textarea {
 .prov-status.ok { color: #4ade80; }
 .prov-status.err { color: var(--danger); }
 
+.field-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.field-row input { flex: 1; min-width: 0; }
+.small-btn {
+  flex-shrink: 0;
+  height: 46px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.small-btn:active { background: var(--surface); }
+
+.help-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  margin: 4px 0 14px;
+}
+.help-box.hidden { display: none; }
+.help-title { font-size: 14px; font-weight: 700; margin-bottom: 10px; }
+.help-steps {
+  margin: 0 0 10px 18px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.help-steps li + li { margin-top: 6px; }
+.help-steps strong { color: var(--text); }
+.help-link { color: var(--accent); word-break: break-all; }
+.help-note { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
+
+.prov-models {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin: -4px 0 12px;
+  background: var(--surface-2);
+}
+.prov-models.hidden { display: none; }
+.prov-model-item {
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+}
+.prov-model-item:last-child { border-bottom: 0; }
+.prov-model-item:active { background: var(--surface); }
+.prov-model-item .model-id {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 2px;
+  word-break: break-all;
+}
+
 /* ===== Аккаунт ===== */
 .google-btn-wrap {
   display: flex;
