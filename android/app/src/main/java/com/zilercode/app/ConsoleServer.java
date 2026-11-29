@@ -159,7 +159,7 @@ public class ConsoleServer {
                 }
             }
 
-            req.body = length > 0 ? readFully(in, length) : new byte[0];
+            req.body = length > 0 ? readExact(in, length) : new byte[0];
 
             if (req.method.equals("OPTIONS")) {
                 sendEmpty(out, 204, cors());
@@ -578,6 +578,20 @@ public class ConsoleServer {
             if (b.size() > 16384) break;
         }
         return c == -1 && b.size() == 0 ? null : b.toString(StandardCharsets.UTF_8.name());
+    }
+
+    /** Читает ровно length байт — иначе POST-клиент ждёт ответ, а сервер ждёт EOF. */
+    private static byte[] readExact(InputStream in, int length) throws IOException {
+        ByteArrayOutputStream b = new ByteArrayOutputStream(Math.max(length, 0));
+        byte[] buf = new byte[8192];
+        int left = length;
+        while (left > 0) {
+            int n = in.read(buf, 0, Math.min(buf.length, left));
+            if (n < 0) break;
+            b.write(buf, 0, n);
+            left -= n;
+        }
+        return b.toByteArray();
     }
 
     private static byte[] readFully(InputStream in, int limit) throws IOException {
