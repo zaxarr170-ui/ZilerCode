@@ -16,7 +16,7 @@ import androidx.appcompat.app.AppCompatActivity;
 public class MainActivity extends AppCompatActivity {
     private WebView webView;
     private ConsoleServer console;
-    private ActivityResultLauncher<String[]> folderPicker;
+    private ActivityResultLauncher<Uri> folderPicker;
     private String folderUri = "";
 
     @Override
