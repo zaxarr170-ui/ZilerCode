@@ -33,7 +33,7 @@ import java.util.concurrent.Executors;
  */
 public class ConsoleServer {
     private static final String TAG = "ZCConsole";
-    private static final int PORT = 8794;
+    private static final int BASE_PORT = 8794;
     private static final String ZEN_BASE = "https://opencode.ai/zen/v1";
     private static final String LOCAL_BASE = "http://127.0.0.1:4098/v1";
 
@@ -41,6 +41,7 @@ public class ConsoleServer {
     private final OpencodeRuntime opencode;
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private ServerSocket server;
+    private volatile int port = BASE_PORT;
     private volatile boolean running = false;
     private volatile String modelsCache = "";
     private volatile long modelsCacheAt = 0L;
@@ -55,16 +56,34 @@ public class ConsoleServer {
         this.folderUri = uri == null ? "" : uri;
     }
 
+    public int port() {
+        return port;
+    }
+
     public void start() {
         if (running) return;
         try {
             opencode.start();
-            server = new ServerSocket();
-            server.setReuseAddress(true);
-            server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 32);
+            IOException last = null;
+            // Если порт занят другой консолью, тихо уходим на следующий свободный.
+            for (int candidate = BASE_PORT; candidate < BASE_PORT + 10; candidate++) {
+                ServerSocket s = new ServerSocket();
+                try {
+                    s.setReuseAddress(true);
+                    s.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), candidate), 32);
+                    server = s;
+                    port = candidate;
+                    last = null;
+                    break;
+                } catch (IOException e) {
+                    last = e;
+                    try { s.close(); } catch (IOException ignored) { }
+                }
+            }
+            if (server == null) throw last != null ? last : new IOException("no free port");
             running = true;
             pool.execute(this::acceptLoop);
-            Log.i(TAG, "console ready @ http://127.0.0.1:" + PORT + "/");
+            Log.i(TAG, "console ready @ http://127.0.0.1:" + port + "/");
         } catch (Exception e) {
             Log.e(TAG, "cannot start console", e);
         }
@@ -157,7 +176,7 @@ public class ConsoleServer {
         String p = req.path;
 
         if (p.equals("/health")) {
-            sendJson(out, 200, "{\"ok\":true,\"service\":\"zilercode-android\",\"provider\":\"zen\",\"port\":" + PORT
+            sendJson(out, 200, "{\"ok\":true,\"service\":\"zilercode-android\",\"provider\":\"zen\",\"port\":" + port
                     + ",\"opencode\":" + JSONObject.quote(opencode.status()) + "}");
             return;
         }

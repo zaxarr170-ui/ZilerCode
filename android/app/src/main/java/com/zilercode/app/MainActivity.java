@@ -63,7 +63,7 @@ public class MainActivity extends AppCompatActivity {
         webView.setWebChromeClient(new WebChromeClient());
         // Грузим UI из встроенного сервера, чтобы window.location.origin
         // автоматически указывал на встроенный API.
-        webView.loadUrl("http://127.0.0.1:8794/");
+        webView.loadUrl("http://127.0.0.1:" + console.port() + "/");
     }
 
     private void notifyFolder(String uri) {
