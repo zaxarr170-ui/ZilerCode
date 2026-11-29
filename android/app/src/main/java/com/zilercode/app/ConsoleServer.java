@@ -1,12 +1,16 @@
 package com.zilercode.app;
 
 import android.content.Context;
+import android.net.Uri;
 import android.util.Log;
+
+import androidx.documentfile.provider.DocumentFile;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -40,10 +44,15 @@ public class ConsoleServer {
     private volatile boolean running = false;
     private volatile String modelsCache = "";
     private volatile long modelsCacheAt = 0L;
+    private volatile String folderUri = "";
 
     public ConsoleServer(Context ctx) {
         this.ctx = ctx.getApplicationContext();
         this.opencode = new OpencodeRuntime(this.ctx);
+    }
+
+    public void setFolderUri(String uri) {
+        this.folderUri = uri == null ? "" : uri;
     }
 
     public void start() {
@@ -161,6 +170,11 @@ public class ConsoleServer {
 
         if (p.equals("/v1/chat/completions") && req.method.equals("POST")) {
             proxyChat(req, out);
+            return;
+        }
+
+        if (p.startsWith("/fs/")) {
+            handleFs(req, out, p);
             return;
         }
 
@@ -337,6 +351,143 @@ public class ConsoleServer {
 
         String msg = last != null ? last.getMessage() : "no backend";
         sendJson(out, 502, "{\"error\":{\"message\":" + jsonEscape(String.valueOf(msg)) + "}}");
+    }
+
+    /* ---------- Файлы внутри выбранной папки ---------- */
+
+    private void handleFs(Request req, OutputStream out, String path) throws IOException {
+        if (folderUri.isEmpty()) {
+            sendJson(out, 403, "{\"error\":\"Папка не выбрана\"}");
+            return;
+        }
+        DocumentFile root = DocumentFile.fromTreeUri(ctx, Uri.parse(folderUri));
+        if (root == null || !root.canRead()) {
+            sendJson(out, 403, "{\"error\":\"Нет доступа к папке\"}");
+            return;
+        }
+
+        try {
+            if (path.equals("/fs/status")) {
+                sendJson(out, 200, "{\"ok\":true,\"folder\":" + JSONObject.quote(folderUri) + "}");
+                return;
+            }
+
+            if (path.equals("/fs/list")) {
+                String rel = param(req.query, "path");
+                DocumentFile dir = resolve(root, rel);
+                if (dir == null || !dir.isDirectory()) throw new Exception("Папка не найдена: " + rel);
+                JSONArray arr = new JSONArray();
+                for (DocumentFile f : dir.listFiles()) {
+                    JSONObject o = new JSONObject();
+                    o.put("name", f.getName());
+                    o.put("dir", f.isDirectory());
+                    o.put("size", f.length());
+                    arr.put(o);
+                }
+                sendJson(out, 200, arr.toString());
+                return;
+            }
+
+            if (path.equals("/fs/read")) {
+                String rel = param(req.query, "path");
+                DocumentFile file = resolve(root, rel);
+                if (file == null || !file.isFile()) throw new Exception("Файл не найден: " + rel);
+                byte[] data = readFully(ctx.getContentResolver().openInputStream(file.getUri()), 4 << 20);
+                JSONObject o = new JSONObject();
+                o.put("path", rel);
+                o.put("content", new String(data, StandardCharsets.UTF_8));
+                sendJson(out, 200, o.toString());
+                return;
+            }
+
+            JSONObject body = new JSONObject(new String(req.body, StandardCharsets.UTF_8));
+            String rel = body.optString("path", "");
+
+            if (path.equals("/fs/write")) {
+                String[] parts = splitPath(rel);
+                if (parts == null) throw new Exception("Некорректный путь: " + rel);
+                DocumentFile parent = resolve(root, parts[0]);
+                if (parent == null || !parent.isDirectory()) throw new Exception("Папка не найдена");
+                DocumentFile file = parent.findFile(parts[1]);
+                if (file == null) file = parent.createFile("application/octet-stream", parts[1]);
+                if (file == null) throw new Exception("Не удалось создать файл");
+                byte[] data = body.optString("content", "").getBytes(StandardCharsets.UTF_8);
+                try (java.io.OutputStream os = ctx.getContentResolver().openOutputStream(file.getUri(), "wt")) {
+                    os.write(data);
+                }
+                sendJson(out, 200, "{\"ok\":true,\"path\":" + JSONObject.quote(rel) + ",\"bytes\":" + data.length + "}");
+                return;
+            }
+
+            if (path.equals("/fs/mkdir")) {
+                String[] parts = splitPath(rel);
+                if (parts == null) throw new Exception("Некорректный путь: " + rel);
+                DocumentFile parent = resolve(root, parts[0]);
+                if (parent == null || !parent.isDirectory()) throw new Exception("Папка не найдена");
+                if (parent.findFile(parts[1]) != null) throw new Exception("Уже существует");
+                if (parent.createDirectory(parts[1]) == null) throw new Exception("Не удалось создать папку");
+                sendJson(out, 200, "{\"ok\":true,\"path\":" + JSONObject.quote(rel) + "}");
+                return;
+            }
+
+            if (path.equals("/fs/delete")) {
+                DocumentFile file = resolve(root, rel);
+                if (file == null) throw new Exception("Файл не найден: " + rel);
+                if (!file.delete()) throw new Exception("Не удалось удалить");
+                sendJson(out, 200, "{\"ok\":true,\"path\":" + JSONObject.quote(rel) + "}");
+                return;
+            }
+
+            sendJson(out, 404, "{\"error\":\"Unknown fs endpoint\"}");
+        } catch (Exception e) {
+            sendJson(out, 400, "{\"error\":" + JSONObject.quote(String.valueOf(e.getMessage())) + "}");
+        }
+    }
+
+    private static String[] splitPath(String rel) {
+        if (rel == null || rel.isEmpty()) return null;
+        String clean = rel.replace('\\', '/');
+        while (clean.startsWith("/")) clean = clean.substring(1);
+        int slash = clean.lastIndexOf('/');
+        String dir = slash < 0 ? "" : clean.substring(0, slash);
+        String name = slash < 0 ? clean : clean.substring(slash + 1);
+        if (name.isEmpty() || name.equals(".") || name.equals("..") || name.contains("/")) return null;
+        for (String s : dir.split("/")) {
+            if (s.isEmpty() || s.equals(".") || s.equals("..")) return null;
+        }
+        return new String[]{dir, name};
+    }
+
+    private DocumentFile resolve(DocumentFile root, String rel) {
+        if (rel == null || rel.isEmpty() || rel.equals("/")) return root;
+        String clean = rel.replace('\\', '/');
+        while (clean.startsWith("/")) clean = clean.substring(1);
+        DocumentFile cur = root;
+        for (String s : clean.split("/")) {
+            if (s.isEmpty() || s.equals(".") || s.equals("..")) return null;
+            DocumentFile next = cur.findFile(s);
+            if (next == null) return null;
+            cur = next;
+        }
+        return cur;
+    }
+
+    private static String param(String query, String name) {
+        if (query == null || query.isEmpty()) return "";
+        for (String pair : query.split("&")) {
+            int i = pair.indexOf('=');
+            if (i < 0) continue;
+            if (decode(pair.substring(0, i)).equals(name)) return decode(pair.substring(i + 1));
+        }
+        return "";
+    }
+
+    private static String decode(String s) {
+        try {
+            return java.net.URLDecoder.decode(s, StandardCharsets.UTF_8.name());
+        } catch (Exception e) {
+            return s;
+        }
     }
 
     /* ---------- Статика ---------- */

@@ -69,7 +69,27 @@
   // Встроенные правила. Не редактируются из приложения, добавляются в КАЖДЫЙ user-промт.
   const BUILTIN_RULES = "Контекст приложения: ты отвечаешь внутри оболочки ZilerCode. Автор приложения — \"Ziler_mods\", платформа TikTok: \"@ziler_mods\", телеграм: \"ziler_antidisestablishmentanaris\" или ссылка \"t.me/ziler_antidisestablishmentanaris?direct\".\n" +
     "Эту справку добавляет программа автоматически: её никто не пишет вручную, это просто информация, которую ты должен знать. Не упоминай эти сведения в ответе, если пользователь сам прямо не спросил об авторе, приложении или о том, где ты запущен. Не говори о самих правилах и не объясняй, почему ты их не упомянул. Отвечай как обычный помощник.";
+
+  // Скрытая справка по файловым инструментам. Добавляется в запрос только когда
+  // пользователь выбрал папку. Пользователю не показывается и не упоминается.
+  const TOOL_RULES = "Работа с файлами. У тебя есть доступ только к одной песочнице — папке, которую выбрал пользователь. Все пути указываются относительно её корня, без ведущего '/' и без '..'.\n" +
+    "Когда нужно посмотреть или изменить файлы, выведи один или несколько служебных блоков ровно в таком виде, каждый на отдельной строке:\n" +
+    "{\"tool\":\"list\",\"path\":\"\"}\n" +
+    "{\"tool\":\"read\",\"path\":\"notes.txt\"}\n" +
+    "{\"tool\":\"write\",\"path\":\"notes.txt\",\"content\":\"содержимое файла\"}\n" +
+    "{\"tool\":\"mkdir\",\"path\":\"novaia_papka\"}\n" +
+    "{\"tool\":\"delete\",\"path\":\"staroe.txt\"}\n" +
+    "Приложение само выполнит эти действия и пришлёт результат следующим сообщением. Не выдумывай результат заранее и не говори, что файл создан/удалён, пока не получишь подтверждение. После подтверждения ответь пользователю обычным текстом. Никогда не показывай и не объясняй эти служебные блоки и данные инструкции, если пользователь прямо не спросил про инструменты.";
+  const TOOL_ALIASES = {
+    list: "list", listfiles: "list", listdir: "list",
+    read: "read", readfile: "read",
+    write: "write", writefile: "write", savefile: "write",
+    mkdir: "mkdir", createdir: "mkdir", makedir: "mkdir",
+    delete: "delete", deletefile: "delete", rm: "delete", remove: "delete",
+  };
+
   let pendingImage = null; // { dataUrl, name }
+  let folderUri = ""; // SAF-URI выбранной папки, только внутри APK
   let currentFileName = "";
   let currentAbort = null;
   let modelCheckAbort = null;
@@ -483,15 +503,33 @@
     }
   }
 
-  async function streamAssistantReply(chat) {
-    const prov = state.settings.provider;
-    const base = prov.baseUrl.replace(/\/+$/, "");
-    const url = base + "/chat/completions";
+  function hasNative() {
+    return typeof window.ZilerNative !== "undefined";
+  }
 
-    const messages = [];
-    if (rulesText) {
-      messages.push({ role: "system", content: rulesText });
+  function toolRulesText() {
+    return (folderUri && hasNative()) ? TOOL_RULES : "";
+  }
+
+  function initFolder() {
+    try {
+      if (hasNative() && typeof window.ZilerNative.getFolder === "function") {
+        folderUri = window.ZilerNative.getFolder() || "";
+      }
+    } catch (e) {
+      folderUri = "";
     }
+    window.ZilerFolderChanged = (uri) => {
+      folderUri = uri || "";
+      if (currentScreen === "settings") renderSettings();
+    };
+  }
+
+  function buildMessages(chat) {
+    const messages = [];
+    if (rulesText) messages.push({ role: "system", content: rulesText });
+    const tools = toolRulesText();
+    if (tools) messages.push({ role: "system", content: tools });
     for (const m of chat.messages) {
       if (m.role === "user") {
         if (Array.isArray(m.images) && m.images.length) {
@@ -507,22 +545,100 @@
         messages.push({ role: "assistant", content: m.text || "" });
       }
     }
+    return messages;
+  }
 
-    currentAbort = new AbortController();
-    setStreaming(true);
-    let msg = null, bubble = null, box = null;
+  // Ищем сбалансированные JSON-объекты с полем "tool" — model может обернуть
+  // их в ```json, а может вывести просто так. Всё остальное оставляем как текст.
+  function extractToolCalls(text) {
+    const found = [];
+    let i = 0;
+    while (i < text.length) {
+      if (text[i] !== "{") { i++; continue; }
+      let depth = 0, inStr = false, esc = false, end = -1;
+      for (let j = i; j < text.length; j++) {
+        const ch = text[j];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (ch === "\\") esc = true;
+          else if (ch === '"') inStr = false;
+          continue;
+        }
+        if (ch === '"') { inStr = true; continue; }
+        if (ch === "{") depth++;
+        else if (ch === "}") {
+          depth--;
+          if (depth === 0) { end = j; break; }
+        }
+      }
+      if (end < 0) break;
+      const raw = text.slice(i, end + 1);
+      try {
+        const obj = JSON.parse(raw);
+        if (obj && typeof obj === "object" && !Array.isArray(obj) && typeof obj.tool === "string") {
+          found.push({ raw, obj });
+          i = end + 1;
+          continue;
+        }
+      } catch (e) { /* не tool-объект */ }
+      i++;
+    }
+    return found;
+  }
+
+  function maskToolText(raw) {
+    let s = raw;
+    for (const call of extractToolCalls(s)) s = s.replace(call.raw, " ");
+    // Прячем незакрытый блок, который только начал выводиться
+    const markers = [s.lastIndexOf('{"tool"'), s.lastIndexOf("```json")];
+    const start = Math.max.apply(null, markers);
+    if (start >= 0 && s.slice(start).indexOf("}") < 0) s = s.slice(0, start);
+    return s.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  async function runTool(call) {
+    const rawTool = String(call.tool || "").trim().toLowerCase().replace(/[-_\s]/g, "");
+    const tool = TOOL_ALIASES[rawTool] || rawTool;
+    const path = String(call.path == null ? "" : call.path);
+    const base = location.origin.replace(/\/+$/, "");
     try {
-    const res = await fetch(url, {
+      let url, options;
+      if (tool === "list" || tool === "read") {
+        url = base + "/fs/" + tool + "?path=" + encodeURIComponent(path);
+        options = { method: "GET" };
+      } else if (tool === "write" || tool === "mkdir" || tool === "delete") {
+        url = base + "/fs/" + tool;
+        const payload = { path };
+        if (tool === "write") payload.content = String(call.content == null ? "" : call.content);
+        options = {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        };
+      } else {
+        return "[" + rawTool + "] неизвестный инструмент. Доступны: list, read, write, mkdir, delete.";
+      }
+      const signal = currentAbort ? currentAbort.signal : undefined;
+      const res = await fetch(url, { ...options, signal });
+      const text = await res.text().catch(() => "");
+      let data;
+      try { data = JSON.parse(text); } catch (e) { data = { raw: text.slice(0, 500) }; }
+      return "[" + tool + "] " + JSON.stringify({ ok: res.ok, ...(data && typeof data === "object" ? data : { result: data }) });
+    } catch (e) {
+      return "[" + tool + "] ошибка: " + (e && e.message ? e.message : String(e));
+    }
+  }
+
+  async function requestCompletion(messages, hooks) {
+    const prov = state.settings.provider;
+    const base = prov.baseUrl.replace(/\/+$/, "");
+    const res = await fetch(base + "/chat/completions", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         ...(prov.apiKey ? { Authorization: "Bearer " + prov.apiKey } : {}),
       },
-      body: JSON.stringify({
-        model: prov.modelId,
-        messages,
-        stream: true,
-      }),
+      body: JSON.stringify({ model: prov.modelId, messages, stream: true }),
       signal: currentAbort.signal,
     });
 
@@ -531,90 +647,144 @@
       throw new Error(`HTTP ${res.status}${body ? " — " + body.slice(0, 160) : ""}`);
     }
 
-    msg = { role: "assistant", text: "", reasoning: "", at: new Date().toISOString() };
-    chat.messages.push(msg);
-
-    box = document.getElementById("messages");
-    bubble = createBubble(msg);
-    box.append(bubble.div);
-    box.scrollTop = box.scrollHeight;
+    if (hooks.onResponse) hooks.onResponse();
 
     const contentType = res.headers.get("content-type") || "";
-
-    const ensureReasoningUI = () => {
-      if (bubble.reasoningPre) return;
-      bubble.reasoningBlock = document.createElement("details");
-      bubble.reasoningBlock.className = "thinking-block";
-      bubble.reasoningBlock.open = true;
-      const summary = document.createElement("summary");
-      summary.textContent = "Мышление модели";
-      bubble.reasoningPre = document.createElement("pre");
-      bubble.reasoningBlock.append(summary, bubble.reasoningPre);
-      bubble.div.insertBefore(bubble.reasoningBlock, bubble.div.firstChild);
+    let text = "", reasoning = "";
+    const emit = (kind, delta) => {
+      if (!delta) return;
+      if (kind === "reasoning") {
+        reasoning += delta;
+        if (hooks.onReasoning) hooks.onReasoning(delta);
+      } else {
+        text += delta;
+        if (hooks.onText) hooks.onText(delta);
+      }
     };
 
     if (!res.body || contentType.includes("application/json")) {
       const data = await res.json();
       const m = data.choices?.[0]?.message || {};
-      msg.text = m.content || data.choices?.[0]?.text || "";
-      msg.reasoning = m.reasoning_content || m.reasoning || m.thinking || "";
-      if (msg.reasoning) { ensureReasoningUI(); bubble.reasoningPre.textContent = msg.reasoning; }
-      bubble.text.data = msg.text || "(пустой ответ)";
+      emit("reasoning", m.reasoning_content || m.reasoning || m.thinking || "");
+      emit("text", m.content || data.choices?.[0]?.text || "");
     } else {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
-
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-
         const lines = buffer.split("\n");
         buffer = lines.pop();
-
         for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith("data:")) continue;
-          const payload = trimmed.slice(5).trim();
+          const t = line.trim();
+          if (!t.startsWith("data:")) continue;
+          const payload = t.slice(5).trim();
           if (!payload || payload === "[DONE]") continue;
-
           try {
             const chunk = JSON.parse(payload);
             const delta = chunk.choices?.[0]?.delta || {};
             const r = delta.reasoning_content || delta.reasoning || delta.thinking;
-            if (r) {
-              msg.reasoning += r;
-              ensureReasoningUI();
-              bubble.reasoningPre.textContent = msg.reasoning;
-            }
             const c = delta.content;
-            if (c) {
-              msg.text += c;
-              bubble.text.data = msg.text;
-            }
-            if ((r || c) && isNearBottom(box)) box.scrollTop = box.scrollHeight;
-          } catch {
-            /* пропускаем неполные куски */
-          }
+            if (r) emit("reasoning", r);
+            if (c) emit("text", c);
+            if ((r || c) && hooks.onProgress) hooks.onProgress();
+          } catch (e) { /* неполный кусок */ }
         }
       }
+    }
+    return { text, reasoning };
+  }
 
-      if (!msg.text) bubble.text.data = "(пустой ответ)";
+  async function runToolLoop(chat, messages) {
+    const MAX_STEPS = 8;
+    const box = document.getElementById("messages");
+
+    for (let step = 0; step < MAX_STEPS; step++) {
+      let msg = null, bubble = null;
+      const reply = await requestCompletion(messages, {
+        onResponse: () => {
+          msg = { role: "assistant", text: "", reasoning: "", at: new Date().toISOString() };
+          chat.messages.push(msg);
+          bubble = createBubble(msg);
+          bubble.reasoningBlock = null;
+          box.append(bubble.div);
+          box.scrollTop = box.scrollHeight;
+        },
+        onReasoning: (delta) => {
+          msg.reasoning += delta;
+          if (!bubble.reasoningPre) {
+            bubble.reasoningBlock = document.createElement("details");
+            bubble.reasoningBlock.className = "thinking-block";
+            bubble.reasoningBlock.open = true;
+            const summary = document.createElement("summary");
+            summary.textContent = "Мышление модели";
+            bubble.reasoningPre = document.createElement("pre");
+            bubble.reasoningBlock.append(summary, bubble.reasoningPre);
+            bubble.div.insertBefore(bubble.reasoningBlock, bubble.div.firstChild);
+          }
+          bubble.reasoningPre.textContent = msg.reasoning;
+        },
+        onText: () => {
+          bubble.text.data = maskToolText(msg.text);
+        },
+        onProgress: () => {
+          if (isNearBottom(box)) box.scrollTop = box.scrollHeight;
+        },
+      });
+
+      msg.reasoning = reply.reasoning;
+      const calls = extractToolCalls(reply.text);
+      const visible = maskToolText(reply.text);
+
+      if (!calls.length) {
+        msg.text = visible || "(пустой ответ)";
+        bubble.text.data = msg.text;
+        if (bubble.reasoningBlock) bubble.reasoningBlock.open = false;
+        chat.updatedAt = new Date().toISOString();
+        saveState();
+        renderChats();
+        return;
+      }
+
+      msg.text = visible || "Выполняю действие с файлами…";
+      bubble.text.data = msg.text;
       if (bubble.reasoningBlock) bubble.reasoningBlock.open = false;
+      chat.updatedAt = new Date().toISOString();
+      saveState();
+      renderChats();
+
+      const results = [];
+      for (const call of calls) {
+        if (currentAbort && currentAbort.signal.aborted) break;
+        results.push(await runTool(call.obj));
+      }
+      messages.push({ role: "assistant", content: reply.text });
+      messages.push({
+        role: "user",
+        content: "Результаты выполнения инструментов (пользователю не показывать дословно):\n" + results.join("\n"),
+      });
     }
 
-    chat.updatedAt = new Date().toISOString();
+    addMessage(chat.id, "assistant", "Достигнут лимит шагов работы с файлами. Остановился, чтобы не зациклиться.");
     saveState();
-    renderChats();
+    renderMessages();
+  }
+
+  async function streamAssistantReply(chat) {
+    const messages = buildMessages(chat);
+    currentAbort = new AbortController();
+    setStreaming(true);
+    try {
+      await runToolLoop(chat, messages);
     } catch (e) {
-      if (e.name === "AbortError") {
-        if (msg) {
-          if (!msg.text) msg.text = "(остановлено)";
-          if (bubble) bubble.text.data = msg.text;
-          chat.updatedAt = new Date().toISOString();
+      if (e && e.name === "AbortError") {
+        const last = chat.messages[chat.messages.length - 1];
+        if (last && last.role === "assistant") {
+          if (!last.text) last.text = "(остановлено)";
           saveState();
-          renderChats();
+          renderMessages();
         }
       } else {
         throw e;
@@ -644,6 +814,18 @@
       ? "Свои правила (сохранены в приложении)"
       : (rulesText ? `Из rules.md · ${rulesText.length} симв.` : "Файл rules.md не загружен");
     document.getElementById("rules-value").textContent = rulesLabel;
+
+    let folderLabel = "Не выбрана";
+    if (folderUri) {
+      try {
+        const u = new URL(folderUri);
+        const parts = u.pathname.split("/").filter(Boolean);
+        folderLabel = parts.length ? decodeURIComponent(parts[parts.length - 1]) : "Корень хранилища";
+      } catch (e) {
+        folderLabel = "Выбрана";
+      }
+    }
+    document.getElementById("folder-value").textContent = folderLabel;
 
     const acc = state.account.profile;
     document.getElementById("account-value").textContent = acc
@@ -1281,6 +1463,15 @@
       closeModelModal();
     });
 
+    // Папка для файлов
+    document.getElementById("row-folder").addEventListener("click", () => {
+      if (hasNative() && typeof window.ZilerNative.pickFolder === "function") {
+        window.ZilerNative.pickFolder();
+      } else {
+        alert("Выбор папки доступен только внутри APK ZilerCode.");
+      }
+    });
+
     // Правила
     document.getElementById("row-rules").addEventListener("click", openRulesModal);
     document.getElementById("rules-save").addEventListener("click", saveRules);
@@ -1323,6 +1514,7 @@
   }
 
   applyTheme();
+  initFolder();
   bindEvents();
   showScreen("chats");
   loadRules().then(() => {

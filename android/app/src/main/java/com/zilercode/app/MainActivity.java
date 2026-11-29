@@ -1,23 +1,50 @@
 package com.zilercode.app;
 
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 
 public class MainActivity extends AppCompatActivity {
     private WebView webView;
     private ConsoleServer console;
+    private ActivityResultLauncher<String[]> folderPicker;
+    private String folderUri = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        folderUri = getSharedPreferences("zilercode", MODE_PRIVATE).getString("folder_uri", "");
+
+        folderPicker = registerForActivityResult(
+                new ActivityResultContracts.OpenDocumentTree(),
+                uri -> {
+                    if (uri == null) return;
+                    try {
+                        int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+                        getContentResolver().takePersistableUriPermission(uri, flags);
+                        folderUri = uri.toString();
+                        getSharedPreferences("zilercode", MODE_PRIVATE).edit().putString("folder_uri", folderUri).apply();
+                        if (console != null) console.setFolderUri(folderUri);
+                        notifyFolder(folderUri);
+                    } catch (Exception e) {
+                        notifyFolder("");
+                    }
+                });
+
         // Встроенная консоль поднимается вместе с приложением.
         console = new ConsoleServer(this);
+        console.setFolderUri(folderUri);
         console.start();
 
         webView = findViewById(R.id.webview);
@@ -31,11 +58,36 @@ public class MainActivity extends AppCompatActivity {
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
 
+        webView.addJavascriptInterface(new JsBridge(), "ZilerNative");
         webView.setWebViewClient(new WebViewClient());
         webView.setWebChromeClient(new WebChromeClient());
         // Грузим UI из встроенного сервера, чтобы window.location.origin
         // автоматически указывал на встроенный API.
         webView.loadUrl("http://127.0.0.1:8794/");
+    }
+
+    private void notifyFolder(String uri) {
+        if (webView == null) return;
+        String safe = uri.replace("\\", "\\\\").replace("\"", "\\\"");
+        webView.post(() -> webView.evaluateJavascript(
+                "window.ZilerFolderChanged && window.ZilerFolderChanged(\"" + safe + "\")", null));
+    }
+
+    public class JsBridge {
+        @JavascriptInterface
+        public void pickFolder() {
+            runOnUiThread(() -> {
+                try {
+                    folderPicker.launch(null);
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getFolder() {
+            return folderUri;
+        }
     }
 
     @Override

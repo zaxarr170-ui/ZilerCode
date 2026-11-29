@@ -10,8 +10,8 @@ android {
         applicationId "com.zilercode.app"
         minSdk 24
         targetSdk 34
-        versionCode 7
-        versionName "0.7.0"
+        versionCode 8
+        versionName "0.8.0"
     }
 
     buildTypes {
@@ -38,4 +38,6 @@ configurations.all {
 dependencies {
     implementation "androidx.appcompat:appcompat:1.7.0"
     implementation "androidx.webkit:webkit:1.11.0"
+    implementation "androidx.activity:activity:1.9.0"
+    implementation "androidx.documentfile:documentfile:1.0.1"
 }
