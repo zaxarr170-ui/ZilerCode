@@ -77,7 +77,13 @@ public class OpencodeRuntime {
             if (proxy != null) proxy.close();
         } catch (Exception ignored) {
         }
-        if (process != null) process.destroyForcibly();
+        if (process != null) {
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= 26) process.destroyForcibly();
+                else process.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     public String status() {
