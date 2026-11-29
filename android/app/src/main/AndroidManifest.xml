@@ -5,6 +5,7 @@
 
     <application
         android:allowBackup="true"
+        android:extractNativeLibs="true"
         android:label="ZilerCode"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
