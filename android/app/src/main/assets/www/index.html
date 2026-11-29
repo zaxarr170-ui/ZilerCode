@@ -55,7 +55,7 @@
           <svg viewBox="0 0 24 24"><path d="M21 15V8a2 2 0 0 0-2-2h-3l-2-2h-4L8 6H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2Z"/><circle cx="12" cy="13" r="3"/></svg>
         </button>
         <textarea id="msg-input" rows="1" placeholder="Сообщение…" autocomplete="off"></textarea>
-        <button type="submit" class="send-btn" title="Отправить" aria-label="Отправить">
+        <button type="submit" id="send-btn" class="send-btn" title="Отправить" aria-label="Отправить">
           <svg viewBox="0 0 24 24"><path d="M4 12 20 4l-4 16-4-7-8-1Z"/></svg>
         </button>
       </form>
@@ -306,6 +306,8 @@
         </label>
 
         <div id="prov-status" class="prov-status"></div>
+        <div id="prov-progress" class="prov-progress hidden"><div id="prov-progress-bar" class="prov-progress-bar"></div></div>
+        <button id="prov-cancel-check" class="modal-close hidden" type="button">Отменить проверку</button>
 
         <button id="prov-save" class="modal-close primary">Сохранить</button>
         <button id="prov-test" class="modal-close">Проверить подключение</button>

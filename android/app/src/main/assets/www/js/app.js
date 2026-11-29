@@ -62,6 +62,8 @@
   let rulesText = "";
   let pendingImage = null; // { dataUrl, name }
   let currentFileName = "";
+  let currentAbort = null;
+  let modelCheckAbort = null;
 
   /* ---------- Хранилище ---------- */
 
@@ -250,6 +252,24 @@
 
   /* ---------- Сообщения ---------- */
 
+  async function copyText(str) {
+    try {
+      await navigator.clipboard.writeText(str);
+      return true;
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = str;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.append(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch {}
+      ta.remove();
+      return ok;
+    }
+  }
+
   function createBubble(m) {
     const div = document.createElement("div");
     div.className = "msg " + (m.role === "user" ? "user" : "assistant");
@@ -282,6 +302,22 @@
     time.className = "msg-time";
     time.textContent = fmtTime(m.at);
     div.append(text, time);
+
+    if (m.role === "assistant") {
+      const actions = document.createElement("div");
+      actions.className = "msg-actions";
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "msg-action";
+      copyBtn.textContent = "Копировать";
+      copyBtn.addEventListener("click", async () => {
+        const ok = await copyText(m.text || "");
+        copyBtn.textContent = ok ? "Скопировано" : "Не вышло";
+        setTimeout(() => (copyBtn.textContent = "Копировать"), 1200);
+      });
+      actions.append(copyBtn);
+      div.append(actions);
+    }
 
     return { div, text, reasoningBlock, reasoningPre };
   }
@@ -323,6 +359,27 @@
     return Boolean(p.baseUrl && p.modelId);
   }
 
+  function compressImage(file, maxDim = 1280, quality = 0.82) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        let { width, height } = img;
+        const scale = Math.min(1, maxDim / Math.max(width, height));
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
+        const canvas = document.createElement("canvas");
+        canvas.width = width; canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Не удалось прочитать изображение")); };
+      img.src = url;
+    });
+  }
+
   function setPendingImage(dataUrl, name) {
     pendingImage = dataUrl ? { dataUrl, name: name || "image" } : null;
     const box = document.getElementById("attach-preview");
@@ -340,6 +397,18 @@
     wrap.append(img, rm);
     box.append(wrap);
     box.classList.remove("hidden");
+  }
+
+  function setStreaming(on) {
+    const btn = document.getElementById("send-btn");
+    if (!btn) return;
+    btn.dataset.streaming = on ? "1" : "";
+    btn.classList.toggle("streaming", !!on);
+    btn.title = on ? "Остановить" : "Отправить";
+    btn.setAttribute("aria-label", on ? "Остановить" : "Отправить");
+    btn.innerHTML = on
+      ? '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>'
+      : '<svg viewBox="0 0 24 24"><path d="M4 12 20 4l-4 16-4-7-8-1Z"/></svg>';
   }
 
   function sendMessage(text) {
@@ -412,6 +481,10 @@
       }
     }
 
+    currentAbort = new AbortController();
+    setStreaming(true);
+    let msg = null, bubble = null, box = null;
+    try {
     const res = await fetch(url, {
       method: "POST",
       headers: {
@@ -423,6 +496,7 @@
         messages,
         stream: true,
       }),
+      signal: currentAbort.signal,
     });
 
     if (!res.ok) {
@@ -430,11 +504,11 @@
       throw new Error(`HTTP ${res.status}${body ? " — " + body.slice(0, 160) : ""}`);
     }
 
-    const msg = { role: "assistant", text: "", reasoning: "", at: new Date().toISOString() };
+    msg = { role: "assistant", text: "", reasoning: "", at: new Date().toISOString() };
     chat.messages.push(msg);
 
-    const box = document.getElementById("messages");
-    const bubble = createBubble(msg);
+    box = document.getElementById("messages");
+    bubble = createBubble(msg);
     box.append(bubble.div);
     box.scrollTop = box.scrollHeight;
 
@@ -506,6 +580,22 @@
     chat.updatedAt = new Date().toISOString();
     saveState();
     renderChats();
+    } catch (e) {
+      if (e.name === "AbortError") {
+        if (msg) {
+          if (!msg.text) msg.text = "(остановлено)";
+          if (bubble) bubble.text.data = msg.text;
+          chat.updatedAt = new Date().toISOString();
+          saveState();
+          renderChats();
+        }
+      } else {
+        throw e;
+      }
+    } finally {
+      currentAbort = null;
+      setStreaming(false);
+    }
   }
 
   /* ---------- Настройки ---------- */
@@ -806,6 +896,9 @@
     const base = document.getElementById("prov-base").value.trim().replace(/\/+$/, "");
     const key = document.getElementById("prov-key").value.trim();
     const box = document.getElementById("prov-models");
+    const cancelBtn = document.getElementById("prov-cancel-check");
+    const prog = document.getElementById("prov-progress");
+    const bar = document.getElementById("prov-progress-bar");
 
     clearProvModels();
     if (!base) {
@@ -814,14 +907,22 @@
       return;
     }
 
+    if (modelCheckAbort) modelCheckAbort.abort();
+    modelCheckAbort = new AbortController();
+    const signal = modelCheckAbort.signal;
+    cancelBtn.classList.remove("hidden");
+    prog.classList.remove("hidden");
+    bar.style.width = "0%";
     status.textContent = "Получаю список моделей…";
     status.className = "prov-status";
 
-    const testPrompt = "Test: если ты читаешь сообщение то просто скажи \\"Я ИИ\\"";
+    const testPrompt = 'Test: если ты читаешь сообщение то просто скажи "Я ИИ"';
 
     async function testOne(id) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 15000);
+      const onAbort = () => ctrl.abort();
+      signal.addEventListener("abort", onAbort, { once: true });
       try {
         const res = await fetch(base + "/chat/completions", {
           method: "POST",
@@ -842,15 +943,17 @@
         const text = (data.choices?.[0]?.message?.content || data.choices?.[0]?.text || "").toLowerCase();
         return { id, ok: text.includes("я ии") };
       } catch {
-        return { id, ok: false };
+        return { id, ok: false, aborted: signal.aborted };
       } finally {
         clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
       }
     }
 
     try {
       const res = await fetch(base + "/models", {
         headers: key ? { Authorization: "Bearer " + key } : {},
+        signal,
       });
       if (!res.ok) {
         let detail = "HTTP " + res.status;
@@ -876,42 +979,78 @@
       const concurrency = 3;
 
       async function worker() {
-        while (queue.length) {
+        while (queue.length && !signal.aborted) {
           const id = queue.shift();
           const r = await testOne(id);
+          if (signal.aborted) break;
           done++;
+          bar.style.width = Math.round((done / ids.length) * 100) + "%";
           status.textContent = `Проверяю модели: ${done}/${ids.length}… Рабочих: ${working.length}`;
           if (r.ok) working.push(r.id);
         }
       }
       await Promise.all(Array.from({ length: Math.min(concurrency, ids.length) }, worker));
 
-      const current = document.getElementById("prov-model").value.trim();
-      working.sort((a,b)=>a.localeCompare(b)).forEach((id) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "prov-model-item";
-        btn.innerHTML = `<span>${escapeHtml(id)}</span><span class="model-id">Ответила на тест</span>`;
-        if (id === current) btn.style.borderColor = "var(--accent)";
-        btn.addEventListener("click", () => {
-          document.getElementById("prov-model").value = id;
-          status.textContent = "Выбрана модель: " + id;
-          status.className = "prov-status ok";
-        });
-        box.appendChild(btn);
-      });
-
-      if (working.length) {
-        box.classList.remove("hidden");
-        status.textContent = `Рабочих моделей: ${working.length} из ${ids.length} проверенных. Тапни, чтобы выбрать.`;
-        status.classList.add("ok");
+      if (signal.aborted) {
+        status.textContent = `Проверка отменена. Рабочих найдено: ${working.length} из ${done}.`;
+        status.className = "prov-status";
       } else {
-        status.textContent = `Рабочих моделей не найдено (проверено ${ids.length}).`;
-        status.classList.add("err");
+        const current = document.getElementById("prov-model").value.trim();
+        working.sort((a,b)=>a.localeCompare(b)).forEach((id) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "prov-model-item";
+          btn.innerHTML = `<span>${escapeHtml(id)}</span><span class="model-id">Ответила на тест</span>`;
+          if (id === current) btn.style.borderColor = "var(--accent)";
+          btn.addEventListener("click", () => {
+            document.getElementById("prov-model").value = id;
+            status.textContent = "Выбрана модель: " + id;
+            status.className = "prov-status ok";
+          });
+          box.appendChild(btn);
+        });
+
+        if (working.length) {
+          box.classList.remove("hidden");
+          status.textContent = `Рабочих моделей: ${working.length} из ${ids.length}. Тапни, чтобы выбрать.`;
+          status.classList.add("ok");
+        } else {
+          status.textContent = `Рабочих моделей не найдено (проверено ${ids.length}).`;
+          status.classList.add("err");
+        }
+      }
+
+      if (working.length && signal.aborted) {
+        const current = document.getElementById("prov-model").value.trim();
+        box.textContent = "";
+        working.sort((a,b)=>a.localeCompare(b)).forEach((id) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "prov-model-item";
+          btn.innerHTML = `<span>${escapeHtml(id)}</span><span class="model-id">Ответила на тест</span>`;
+          if (id === current) btn.style.borderColor = "var(--accent)";
+          btn.addEventListener("click", () => {
+            document.getElementById("prov-model").value = id;
+            status.textContent = "Выбрана модель: " + id;
+            status.className = "prov-status ok";
+          });
+          box.appendChild(btn);
+        });
+        box.classList.remove("hidden");
       }
     } catch (e) {
-      status.textContent = "Не удалось проверить модели: " + e.message;
-      status.classList.add("err");
+      if (signal.aborted) {
+        status.textContent = "Проверка отменена.";
+        status.className = "prov-status";
+      } else {
+        status.textContent = "Не удалось проверить модели: " + e.message;
+        status.classList.add("err");
+      }
+    } finally {
+      cancelBtn.classList.add("hidden");
+      prog.classList.add("hidden");
+      bar.style.width = "0%";
+      if (modelCheckAbort?.signal === signal) modelCheckAbort = null;
     }
   }
 
@@ -989,6 +1128,10 @@
 
     document.getElementById("composer").addEventListener("submit", (e) => {
       e.preventDefault();
+      if (currentAbort) {
+        currentAbort.abort();
+        return;
+      }
       const input = document.getElementById("msg-input");
       const text = input.value;
       input.value = "";
@@ -1012,13 +1155,16 @@
     document.getElementById("btn-attach").addEventListener("click", () => {
       document.getElementById("img-input").click();
     });
-    document.getElementById("img-input").addEventListener("change", (e) => {
+    document.getElementById("img-input").addEventListener("change", async (e) => {
       const file = e.target.files && e.target.files[0];
       e.target.value = "";
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => setPendingImage(String(reader.result), file.name);
-      reader.readAsDataURL(file);
+      try {
+        const dataUrl = await compressImage(file);
+        setPendingImage(dataUrl, file.name);
+      } catch (err) {
+        alert("Не удалось обработать изображение: " + err.message);
+      }
     });
 
     // Файлы
@@ -1118,6 +1264,9 @@
     document.getElementById("row-provider").addEventListener("click", openProviderModal);
     document.getElementById("prov-preset").addEventListener("change", (e) => applyPreset(e.target.value));
     document.getElementById("prov-check-models").addEventListener("click", checkKeyModels);
+    document.getElementById("prov-cancel-check").addEventListener("click", () => {
+      if (modelCheckAbort) modelCheckAbort.abort();
+    });
     document.getElementById("prov-save").addEventListener("click", saveProvider);
     document.getElementById("prov-test").addEventListener("click", testProvider);
     document.getElementById("prov-clear").addEventListener("click", clearProvider);

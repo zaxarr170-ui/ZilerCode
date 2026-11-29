@@ -916,7 +916,7 @@
     status.textContent = "Получаю список моделей…";
     status.className = "prov-status";
 
-    const testPrompt = "Test: если ты читаешь сообщение то просто скажи \\"Я ИИ\\"";
+    const testPrompt = 'Test: если ты читаешь сообщение то просто скажи "Я ИИ"';
 
     async function testOne(id) {
       const ctrl = new AbortController();
@@ -1054,7 +1054,7 @@
     }
   }
 
-  function openModelModal() {  function openModelModal() {
+  function openModelModal() {
     const list = document.getElementById("model-list");
     list.textContent = "";
 

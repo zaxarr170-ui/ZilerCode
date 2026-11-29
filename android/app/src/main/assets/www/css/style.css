@@ -274,6 +274,8 @@ button, input, textarea {
   word-wrap: break-word;
   white-space: pre-wrap;
   animation: pop 0.18s ease;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 @keyframes pop {
@@ -843,3 +845,23 @@ button, input, textarea {
 .file-hint { margin: 0; padding: 10px 16px; border-top: 1px solid var(--border); }
 #screen-files { display: none; }
 #screen-files.active { display: flex; }
+
+
+/* ===== 0.3.1 additions ===== */
+.send-btn.streaming { background: var(--danger); }
+.msg-actions { margin-top: 6px; display: flex; gap: 8px; }
+.msg-action {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+.msg-action:active { background: var(--surface-2); color: var(--text); }
+.prov-progress {
+  height: 8px; background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 999px; overflow: hidden; margin: 6px 0 10px;
+}
+.prov-progress.hidden { display: none; }
+.prov-progress-bar { height: 100%; width: 0%; background: var(--accent); transition: width .2s; }
