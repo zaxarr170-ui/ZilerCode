@@ -16,6 +16,7 @@
     { id: "mimo-v2-6-flash-free", name: "MiMo-V2.6-Flash Free", ctx: "200k" },
     { id: "nemotron-3-5-lightning-free", name: "Nemotron 3.5 Lightning Free", ctx: "262k" },
     { id: "biq-pickle", name: "Biq Pickle", ctx: "—" },
+    { id: "big-pickle", name: "Big Pickle (Zen)", ctx: "—" },
   ];
 
   const DEFAULT_STATE = {
@@ -23,12 +24,12 @@
     activeChatId: null,
     settings: {
       theme: "dark",
-      modelId: "nemotron-3-5-super-vl-free",
+      modelId: "big-pickle",
       provider: {
-        preset: "openrouter",
-        baseUrl: "",
+        preset: "localconsole",
+        baseUrl: location.origin + "/v1",
         apiKey: "",
-        modelId: "",
+        modelId: "big-pickle",
       },
       rulesOverride: "",
     },
@@ -39,6 +40,10 @@
   };
 
   const PRESETS = {
+    localconsole: {
+      baseUrl: location.origin + "/v1",
+      modelId: "big-pickle",
+    },
     openrouter: {
       baseUrl: "https://openrouter.ai/api/v1",
       modelId: "openrouter/auto",
