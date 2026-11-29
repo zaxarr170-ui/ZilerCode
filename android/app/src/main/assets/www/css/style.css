@@ -750,3 +750,96 @@ button, input, textarea {
   font-weight: 400;
   margin-top: 2px;
 }
+
+
+/* ===== 0.3: attach ===== */
+.attach-preview {
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.attach-preview.hidden { display: none; }
+.attach-thumb {
+  position: relative;
+  display: inline-block;
+}
+.attach-thumb img {
+  width: 72px; height: 72px; object-fit: cover;
+  border-radius: 10px; border: 1px solid var(--border);
+}
+.attach-remove {
+  position: absolute; top: -6px; right: -6px;
+  width: 22px; height: 22px; border-radius: 50%;
+  border: 0; background: var(--danger); color: #fff; font-size: 14px; line-height: 22px;
+}
+.attach-btn { flex-shrink: 0; }
+
+/* ===== 0.3: thinking ===== */
+.thinking-block {
+  margin: 0 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(255,255,255,0.03);
+  overflow: hidden;
+}
+.thinking-block summary {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+.thinking-block pre {
+  margin: 0;
+  padding: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--muted);
+  max-height: 240px;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+}
+.bubble img.msg-img {
+  max-width: 100%;
+  border-radius: 10px;
+  margin-bottom: 8px;
+  display: block;
+}
+
+/* ===== 0.3: files ===== */
+.file-bar {
+  padding: 10px 16px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.file-name {
+  flex: 1;
+  font-size: 13px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-actions { display: flex; gap: 8px; }
+.file-actions .small-btn { height: 36px; padding: 0 10px; font-size: 12px; }
+.file-editor {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  outline: 0;
+  resize: none;
+  padding: 14px 16px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.file-hint { margin: 0; padding: 10px 16px; border-top: 1px solid var(--border); }
+#screen-files { display: none; }
+#screen-files.active { display: flex; }

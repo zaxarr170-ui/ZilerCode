@@ -60,6 +60,10 @@
   let state = loadState();
   let currentScreen = "chats";
   let rulesText = "";
+  let pendingImage = null; // { dataUrl, name }
+  let currentFileName = "";
+  let currentAbort = null;
+  let modelCheckAbort = null;
 
   /* ---------- Хранилище ---------- */
 
@@ -248,17 +252,74 @@
 
   /* ---------- Сообщения ---------- */
 
+  async function copyText(str) {
+    try {
+      await navigator.clipboard.writeText(str);
+      return true;
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = str;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.append(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch {}
+      ta.remove();
+      return ok;
+    }
+  }
+
   function createBubble(m) {
     const div = document.createElement("div");
     div.className = "msg " + (m.role === "user" ? "user" : "assistant");
 
-    const text = document.createTextNode(m.text);
+    let reasoningBlock = null;
+    let reasoningPre = null;
+    if (m.reasoning) {
+      reasoningBlock = document.createElement("details");
+      reasoningBlock.className = "thinking-block";
+      const summary = document.createElement("summary");
+      summary.textContent = "Мышление модели";
+      reasoningPre = document.createElement("pre");
+      reasoningPre.textContent = m.reasoning;
+      reasoningBlock.append(summary, reasoningPre);
+      div.append(reasoningBlock);
+    }
+
+    if (Array.isArray(m.images)) {
+      for (const src of m.images) {
+        const img = document.createElement("img");
+        img.className = "msg-img";
+        img.src = src;
+        img.alt = "attachment";
+        div.append(img);
+      }
+    }
+
+    const text = document.createTextNode(m.text || "");
     const time = document.createElement("span");
     time.className = "msg-time";
     time.textContent = fmtTime(m.at);
     div.append(text, time);
 
-    return { div, text };
+    if (m.role === "assistant") {
+      const actions = document.createElement("div");
+      actions.className = "msg-actions";
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "msg-action";
+      copyBtn.textContent = "Копировать";
+      copyBtn.addEventListener("click", async () => {
+        const ok = await copyText(m.text || "");
+        copyBtn.textContent = ok ? "Скопировано" : "Не вышло";
+        setTimeout(() => (copyBtn.textContent = "Копировать"), 1200);
+      });
+      actions.append(copyBtn);
+      div.append(actions);
+    }
+
+    return { div, text, reasoningBlock, reasoningPre };
   }
 
   function renderMessages() {
@@ -277,18 +338,20 @@
     return box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   }
 
-  function addMessage(chatId, role, text) {
+  function addMessage(chatId, role, text, extra = {}) {
     const chat = state.chats.find((c) => c.id === chatId);
     if (!chat) return;
-    chat.messages.push({ role, text, at: new Date().toISOString() });
+    const msg = { role, text, at: new Date().toISOString(), ...extra };
+    chat.messages.push(msg);
     chat.updatedAt = new Date().toISOString();
 
     if (chat.title === "Новый чат" && role === "user") {
-      const t = text.trim().replace(/\s+/g, " ");
-      chat.title = t.length > 28 ? t.slice(0, 28).trimEnd() + "…" : t || "Новый чат";
+      const t = (text || "").trim().replace(/\s+/g, " ");
+      chat.title = t.length > 28 ? t.slice(0, 28).trimEnd() + "…" : (t || "Изображение" || "Новый чат");
       document.getElementById("chat-title").textContent = chat.title;
     }
     saveState();
+    return msg;
   }
 
   function providerReady() {
@@ -296,11 +359,66 @@
     return Boolean(p.baseUrl && p.modelId);
   }
 
+  function compressImage(file, maxDim = 1280, quality = 0.82) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        let { width, height } = img;
+        const scale = Math.min(1, maxDim / Math.max(width, height));
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
+        const canvas = document.createElement("canvas");
+        canvas.width = width; canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Не удалось прочитать изображение")); };
+      img.src = url;
+    });
+  }
+
+  function setPendingImage(dataUrl, name) {
+    pendingImage = dataUrl ? { dataUrl, name: name || "image" } : null;
+    const box = document.getElementById("attach-preview");
+    box.textContent = "";
+    if (!pendingImage) { box.classList.add("hidden"); return; }
+    const wrap = document.createElement("div");
+    wrap.className = "attach-thumb";
+    const img = document.createElement("img");
+    img.src = pendingImage.dataUrl;
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "attach-remove";
+    rm.textContent = "×";
+    rm.addEventListener("click", () => setPendingImage(null));
+    wrap.append(img, rm);
+    box.append(wrap);
+    box.classList.remove("hidden");
+  }
+
+  function setStreaming(on) {
+    const btn = document.getElementById("send-btn");
+    if (!btn) return;
+    btn.dataset.streaming = on ? "1" : "";
+    btn.classList.toggle("streaming", !!on);
+    btn.title = on ? "Остановить" : "Отправить";
+    btn.setAttribute("aria-label", on ? "Остановить" : "Отправить");
+    btn.innerHTML = on
+      ? '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>'
+      : '<svg viewBox="0 0 24 24"><path d="M4 12 20 4l-4 16-4-7-8-1Z"/></svg>';
+  }
+
   function sendMessage(text) {
     const chat = activeChat();
-    if (!chat || !text.trim()) return;
+    const trimmed = (text || "").trim();
+    if (!chat || (!trimmed && !pendingImage)) return;
 
-    addMessage(chat.id, "user", text.trim());
+    const images = pendingImage ? [pendingImage.dataUrl] : [];
+    addMessage(chat.id, "user", trimmed || "[Изображение]", images.length ? { images } : {});
+    setPendingImage(null);
     renderMessages();
 
     if (providerReady()) {
@@ -348,11 +466,25 @@
       messages.push({ role: "system", content: rulesText });
     }
     for (const m of chat.messages) {
-      if (m.role === "user" || m.role === "assistant") {
-        messages.push({ role: m.role, content: m.text });
+      if (m.role === "user") {
+        if (Array.isArray(m.images) && m.images.length) {
+          const content = [];
+          const text = (m.text && m.text !== "[Изображение]") ? m.text : "Что на изображении?";
+          content.push({ type: "text", text });
+          for (const src of m.images) content.push({ type: "image_url", image_url: { url: src } });
+          messages.push({ role: "user", content });
+        } else {
+          messages.push({ role: "user", content: m.text });
+        }
+      } else if (m.role === "assistant") {
+        messages.push({ role: "assistant", content: m.text || "" });
       }
     }
 
+    currentAbort = new AbortController();
+    setStreaming(true);
+    let msg = null, bubble = null, box = null;
+    try {
     const res = await fetch(url, {
       method: "POST",
       headers: {
@@ -364,6 +496,7 @@
         messages,
         stream: true,
       }),
+      signal: currentAbort.signal,
     });
 
     if (!res.ok) {
@@ -371,19 +504,34 @@
       throw new Error(`HTTP ${res.status}${body ? " — " + body.slice(0, 160) : ""}`);
     }
 
-    const msg = { role: "assistant", text: "", at: new Date().toISOString() };
+    msg = { role: "assistant", text: "", reasoning: "", at: new Date().toISOString() };
     chat.messages.push(msg);
 
-    const box = document.getElementById("messages");
-    const bubble = createBubble(msg);
+    box = document.getElementById("messages");
+    bubble = createBubble(msg);
     box.append(bubble.div);
     box.scrollTop = box.scrollHeight;
 
     const contentType = res.headers.get("content-type") || "";
 
+    const ensureReasoningUI = () => {
+      if (bubble.reasoningPre) return;
+      bubble.reasoningBlock = document.createElement("details");
+      bubble.reasoningBlock.className = "thinking-block";
+      bubble.reasoningBlock.open = true;
+      const summary = document.createElement("summary");
+      summary.textContent = "Мышление модели";
+      bubble.reasoningPre = document.createElement("pre");
+      bubble.reasoningBlock.append(summary, bubble.reasoningPre);
+      bubble.div.insertBefore(bubble.reasoningBlock, bubble.div.firstChild);
+    };
+
     if (!res.body || contentType.includes("application/json")) {
       const data = await res.json();
-      msg.text = data.choices?.[0]?.message?.content || data.choices?.[0]?.text || "";
+      const m = data.choices?.[0]?.message || {};
+      msg.text = m.content || data.choices?.[0]?.text || "";
+      msg.reasoning = m.reasoning_content || m.reasoning || m.thinking || "";
+      if (msg.reasoning) { ensureReasoningUI(); bubble.reasoningPre.textContent = msg.reasoning; }
       bubble.text.data = msg.text || "(пустой ответ)";
     } else {
       const reader = res.body.getReader();
@@ -406,12 +554,19 @@
 
           try {
             const chunk = JSON.parse(payload);
-            const delta = chunk.choices?.[0]?.delta?.content;
-            if (delta) {
-              msg.text += delta;
-              bubble.text.data = msg.text;
-              if (isNearBottom(box)) box.scrollTop = box.scrollHeight;
+            const delta = chunk.choices?.[0]?.delta || {};
+            const r = delta.reasoning_content || delta.reasoning || delta.thinking;
+            if (r) {
+              msg.reasoning += r;
+              ensureReasoningUI();
+              bubble.reasoningPre.textContent = msg.reasoning;
             }
+            const c = delta.content;
+            if (c) {
+              msg.text += c;
+              bubble.text.data = msg.text;
+            }
+            if ((r || c) && isNearBottom(box)) box.scrollTop = box.scrollHeight;
           } catch {
             /* пропускаем неполные куски */
           }
@@ -419,11 +574,28 @@
       }
 
       if (!msg.text) bubble.text.data = "(пустой ответ)";
+      if (bubble.reasoningBlock) bubble.reasoningBlock.open = false;
     }
 
     chat.updatedAt = new Date().toISOString();
     saveState();
     renderChats();
+    } catch (e) {
+      if (e.name === "AbortError") {
+        if (msg) {
+          if (!msg.text) msg.text = "(остановлено)";
+          if (bubble) bubble.text.data = msg.text;
+          chat.updatedAt = new Date().toISOString();
+          saveState();
+          renderChats();
+        }
+      } else {
+        throw e;
+      }
+    } finally {
+      currentAbort = null;
+      setStreaming(false);
+    }
   }
 
   /* ---------- Настройки ---------- */
@@ -724,6 +896,9 @@
     const base = document.getElementById("prov-base").value.trim().replace(/\/+$/, "");
     const key = document.getElementById("prov-key").value.trim();
     const box = document.getElementById("prov-models");
+    const cancelBtn = document.getElementById("prov-cancel-check");
+    const prog = document.getElementById("prov-progress");
+    const bar = document.getElementById("prov-progress-bar");
 
     clearProvModels();
     if (!base) {
@@ -732,19 +907,57 @@
       return;
     }
 
-    status.textContent = "Проверяю модели по API-ключу…";
+    if (modelCheckAbort) modelCheckAbort.abort();
+    modelCheckAbort = new AbortController();
+    const signal = modelCheckAbort.signal;
+    cancelBtn.classList.remove("hidden");
+    prog.classList.remove("hidden");
+    bar.style.width = "0%";
+    status.textContent = "Получаю список моделей…";
     status.className = "prov-status";
+
+    const testPrompt = "Test: если ты читаешь сообщение то просто скажи \\"Я ИИ\\"";
+
+    async function testOne(id) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 15000);
+      const onAbort = () => ctrl.abort();
+      signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        const res = await fetch(base + "/chat/completions", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(key ? { Authorization: "Bearer " + key } : {}),
+          },
+          body: JSON.stringify({
+            model: id,
+            messages: [{ role: "user", content: testPrompt }],
+            stream: false,
+            max_tokens: 50,
+          }),
+          signal: ctrl.signal,
+        });
+        if (!res.ok) return { id, ok: false };
+        const data = await res.json();
+        const text = (data.choices?.[0]?.message?.content || data.choices?.[0]?.text || "").toLowerCase();
+        return { id, ok: text.includes("я ии") };
+      } catch {
+        return { id, ok: false, aborted: signal.aborted };
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+      }
+    }
 
     try {
       const res = await fetch(base + "/models", {
         headers: key ? { Authorization: "Bearer " + key } : {},
+        signal,
       });
       if (!res.ok) {
         let detail = "HTTP " + res.status;
-        try {
-          const err = await res.json();
-          detail = err?.error?.message || err?.error?.status || detail;
-        } catch { /* ignore */ }
+        try { const err = await res.json(); detail = err?.error?.message || err?.error?.status || detail; } catch {}
         throw new Error(detail);
       }
       const data = await res.json();
@@ -755,19 +968,39 @@
         return;
       }
 
-      const current = document.getElementById("prov-model").value.trim();
-      models
-        .slice()
-        .sort((a, b) => String(a.id || "").localeCompare(String(b.id || "")))
-        .slice(0, 80)
-        .forEach((m) => {
-          const id = String(m.id || m.name || "").trim();
-          if (!id) return;
+      const ids = models
+        .map((m) => String(m.id || m.name || "").trim())
+        .filter(Boolean)
+        .slice(0, 30);
+
+      const working = [];
+      let done = 0;
+      const queue = ids.slice();
+      const concurrency = 3;
+
+      async function worker() {
+        while (queue.length && !signal.aborted) {
+          const id = queue.shift();
+          const r = await testOne(id);
+          if (signal.aborted) break;
+          done++;
+          bar.style.width = Math.round((done / ids.length) * 100) + "%";
+          status.textContent = `Проверяю модели: ${done}/${ids.length}… Рабочих: ${working.length}`;
+          if (r.ok) working.push(r.id);
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(concurrency, ids.length) }, worker));
+
+      if (signal.aborted) {
+        status.textContent = `Проверка отменена. Рабочих найдено: ${working.length} из ${done}.`;
+        status.className = "prov-status";
+      } else {
+        const current = document.getElementById("prov-model").value.trim();
+        working.sort((a,b)=>a.localeCompare(b)).forEach((id) => {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "prov-model-item";
-          const name = String(m.display_name || m.name || id);
-          btn.innerHTML = `<span>${escapeHtml(name)}</span><span class="model-id">${escapeHtml(id)}</span>`;
+          btn.innerHTML = `<span>${escapeHtml(id)}</span><span class="model-id">Ответила на тест</span>`;
           if (id === current) btn.style.borderColor = "var(--accent)";
           btn.addEventListener("click", () => {
             document.getElementById("prov-model").value = id;
@@ -777,16 +1010,51 @@
           box.appendChild(btn);
         });
 
-      box.classList.remove("hidden");
-      status.textContent = `Найдено моделей: ${models.length}. Тапни по модели, чтобы выбрать.`;
-      status.classList.add("ok");
+        if (working.length) {
+          box.classList.remove("hidden");
+          status.textContent = `Рабочих моделей: ${working.length} из ${ids.length}. Тапни, чтобы выбрать.`;
+          status.classList.add("ok");
+        } else {
+          status.textContent = `Рабочих моделей не найдено (проверено ${ids.length}).`;
+          status.classList.add("err");
+        }
+      }
+
+      if (working.length && signal.aborted) {
+        const current = document.getElementById("prov-model").value.trim();
+        box.textContent = "";
+        working.sort((a,b)=>a.localeCompare(b)).forEach((id) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "prov-model-item";
+          btn.innerHTML = `<span>${escapeHtml(id)}</span><span class="model-id">Ответила на тест</span>`;
+          if (id === current) btn.style.borderColor = "var(--accent)";
+          btn.addEventListener("click", () => {
+            document.getElementById("prov-model").value = id;
+            status.textContent = "Выбрана модель: " + id;
+            status.className = "prov-status ok";
+          });
+          box.appendChild(btn);
+        });
+        box.classList.remove("hidden");
+      }
     } catch (e) {
-      status.textContent = "Не удалось проверить модели: " + e.message;
-      status.classList.add("err");
+      if (signal.aborted) {
+        status.textContent = "Проверка отменена.";
+        status.className = "prov-status";
+      } else {
+        status.textContent = "Не удалось проверить модели: " + e.message;
+        status.classList.add("err");
+      }
+    } finally {
+      cancelBtn.classList.add("hidden");
+      prog.classList.add("hidden");
+      bar.style.width = "0%";
+      if (modelCheckAbort?.signal === signal) modelCheckAbort = null;
     }
   }
 
-  function openModelModal() {
+  function openModelModal() {  function openModelModal() {
     const list = document.getElementById("model-list");
     list.textContent = "";
 
@@ -860,6 +1128,10 @@
 
     document.getElementById("composer").addEventListener("submit", (e) => {
       e.preventDefault();
+      if (currentAbort) {
+        currentAbort.abort();
+        return;
+      }
       const input = document.getElementById("msg-input");
       const text = input.value;
       input.value = "";
@@ -877,6 +1149,54 @@
         e.preventDefault();
         document.getElementById("composer").requestSubmit();
       }
+    });
+
+    // Прикрепление изображения
+    document.getElementById("btn-attach").addEventListener("click", () => {
+      document.getElementById("img-input").click();
+    });
+    document.getElementById("img-input").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        const dataUrl = await compressImage(file);
+        setPendingImage(dataUrl, file.name);
+      } catch (err) {
+        alert("Не удалось обработать изображение: " + err.message);
+      }
+    });
+
+    // Файлы
+    document.getElementById("btn-file-open").addEventListener("click", async () => {
+      const inp = document.createElement("input");
+      inp.type = "file";
+      inp.accept = ".txt,.md,.json,.js,.ts,.py,.html,.css,.csv,.xml,.yml,.yaml,*/*";
+      inp.onchange = () => {
+        const f = inp.files && inp.files[0];
+        if (!f) return;
+        currentFileName = f.name;
+        const r = new FileReader();
+        r.onload = () => {
+          document.getElementById("file-editor").value = String(r.result || "");
+          document.getElementById("file-name").textContent = currentFileName;
+        };
+        r.readAsText(f);
+      };
+      inp.click();
+    });
+    document.getElementById("btn-file-save").addEventListener("click", () => {
+      const name = currentFileName || "file.txt";
+      const blob = new Blob([document.getElementById("file-editor").value], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = name; a.click();
+      URL.revokeObjectURL(url);
+    });
+    document.getElementById("btn-file-clear").addEventListener("click", () => {
+      currentFileName = "";
+      document.getElementById("file-editor").value = "";
+      document.getElementById("file-name").textContent = "Файл не открыт";
     });
 
     // Меню чата
@@ -944,6 +1264,9 @@
     document.getElementById("row-provider").addEventListener("click", openProviderModal);
     document.getElementById("prov-preset").addEventListener("change", (e) => applyPreset(e.target.value));
     document.getElementById("prov-check-models").addEventListener("click", checkKeyModels);
+    document.getElementById("prov-cancel-check").addEventListener("click", () => {
+      if (modelCheckAbort) modelCheckAbort.abort();
+    });
     document.getElementById("prov-save").addEventListener("click", saveProvider);
     document.getElementById("prov-test").addEventListener("click", testProvider);
     document.getElementById("prov-clear").addEventListener("click", clearProvider);
