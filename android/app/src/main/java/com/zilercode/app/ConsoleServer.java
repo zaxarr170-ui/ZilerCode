@@ -471,8 +471,11 @@ public class ConsoleServer {
         String dir = slash < 0 ? "" : clean.substring(0, slash);
         String name = slash < 0 ? clean : clean.substring(slash + 1);
         if (name.isEmpty() || name.equals(".") || name.equals("..") || name.contains("/")) return null;
-        for (String s : dir.split("/")) {
-            if (s.isEmpty() || s.equals(".") || s.equals("..")) return null;
+        // Пустой dir означает корень выбранной папки — это допустимо.
+        if (!dir.isEmpty()) {
+            for (String s : dir.split("/")) {
+                if (s.isEmpty() || s.equals(".") || s.equals("..")) return null;
+            }
         }
         return new String[]{dir, name};
     }
