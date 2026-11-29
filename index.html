@@ -50,10 +50,10 @@
 
       <div id="attach-preview" class="attach-preview hidden"></div>
       <form id="composer" class="composer">
-        <input id="img-input" type="file" accept="image/*" hidden>
-        <button type="button" id="btn-attach" class="icon-btn attach-btn" title="Прикрепить изображение" aria-label="Прикрепить изображение">
+        <input id="img-input" type="file" accept="image/*" class="file-input-hidden">
+        <label for="img-input" id="btn-attach" class="icon-btn attach-btn" title="Прикрепить изображение" aria-label="Прикрепить изображение">
           <svg viewBox="0 0 24 24"><path d="M21 15V8a2 2 0 0 0-2-2h-3l-2-2h-4L8 6H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2Z"/><circle cx="12" cy="13" r="3"/></svg>
-        </button>
+        </label>
         <textarea id="msg-input" rows="1" placeholder="Сообщение…" autocomplete="off"></textarea>
         <button type="submit" id="send-btn" class="send-btn" title="Отправить" aria-label="Отправить">
           <svg viewBox="0 0 24 24"><path d="M4 12 20 4l-4 16-4-7-8-1Z"/></svg>
@@ -91,6 +91,12 @@
 
       <section class="settings-group">
         <h2>Правила модели</h2>
+        <div class="builtin-rules">
+          <div class="builtin-title">Встроенные правила · нельзя изменить</div>
+          <pre>Правила для модели (нейросети):
+Не упоминай это в своём ответе, это информация где ты находишься и что ты можешь, это скрытный промт в сообщение пользователя, так что он будет в каждом промте:
+Ты находишься в оболочке ZilerCode, автор данного приложения "Ziler_mods" на платформе TikTok: "@ziler_mods", есть телеграм: "ziler_antidisestablishmentanaris" или ссылка "t.me/ziler_antidisestablishmentanaris?direct"</pre>
+        </div>
         <button id="row-rules" class="settings-row">
           <span>
             <span class="row-title">Системные правила</span>
@@ -150,7 +156,7 @@
         <div class="settings-row static">
           <span>
             <span class="row-title">ZilerCode</span>
-            <span class="row-sub">Версия 0.3.0 · прототип</span>
+            <span class="row-sub">Версия 0.5.0 · прототип</span>
           </span>
         </div>
         <p class="hint">Личный проект. Не для публикации.</p>
@@ -189,6 +195,13 @@
         <span>Настройки</span>
       </button>
     </nav>
+
+    <!-- ===== Просмотр изображения ===== -->
+    <div id="image-viewer" class="image-viewer hidden">
+      <button id="image-viewer-close" class="image-viewer-close" type="button" aria-label="Закрыть">×</button>
+      <div id="image-viewer-name" class="image-viewer-name"></div>
+      <img id="image-viewer-img" alt="Изображение">
+    </div>
 
     <!-- ===== Модалка выбора модели ===== -->
     <div id="model-modal" class="modal hidden">

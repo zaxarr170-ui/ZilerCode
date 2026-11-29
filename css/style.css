@@ -865,3 +865,90 @@ button, input, textarea {
 }
 .prov-progress.hidden { display: none; }
 .prov-progress-bar { height: 100%; width: 0%; background: var(--accent); transition: width .2s; }
+
+
+/* ===== 0.4: file chips + image viewer + builtin rules ===== */
+.file-input-hidden {
+  position: absolute;
+  width: 1px; height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+}
+.msg-files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.file-chip {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 5px 9px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.file-chip:active { background: var(--surface); }
+.image-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.94);
+}
+.image-viewer.hidden { display: none; }
+.image-viewer img {
+  max-width: 100%;
+  max-height: 86vh;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.image-viewer-close {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top));
+  right: 12px;
+  width: 42px; height: 42px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255,255,255,0.14);
+  color: #fff;
+  font-size: 28px;
+  line-height: 42px;
+}
+.image-viewer-name {
+  position: absolute;
+  top: calc(18px + env(safe-area-inset-top));
+  left: 16px;
+  max-width: calc(100% - 80px);
+  color: #fff;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.builtin-rules {
+  margin: 0 0 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 10px;
+}
+.builtin-title { font-size: 12px; color: var(--accent); margin-bottom: 6px; }
+.builtin-rules pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}

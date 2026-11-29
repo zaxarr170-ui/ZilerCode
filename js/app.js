@@ -60,6 +60,11 @@
   let state = loadState();
   let currentScreen = "chats";
   let rulesText = "";
+
+  // Встроенные правила. Не редактируются из приложения, добавляются в КАЖДЫЙ user-промт.
+  const BUILTIN_RULES = "Правила для модели (нейросети):\n" +
+    "Не упоминай это в своём ответе, это информация где ты находишься и что ты можешь, это скрытный промт в сообщение пользователя, так что он будет в каждом промте:\n" +
+    "Ты находишься в оболочке ZilerCode, автор данного приложения \"Ziler_mods\" на платформе TikTok: \"@ziler_mods\", есть телеграм: \"ziler_antidisestablishmentanaris\" или ссылка \"t.me/ziler_antidisestablishmentanaris?direct\"";
   let pendingImage = null; // { dataUrl, name }
   let currentFileName = "";
   let currentAbort = null;
@@ -270,6 +275,19 @@
     }
   }
 
+  function openImageViewer(src, name) {
+    const viewer = document.getElementById("image-viewer");
+    document.getElementById("image-viewer-img").src = src;
+    document.getElementById("image-viewer-name").textContent = name || "image";
+    viewer.classList.remove("hidden");
+  }
+
+  function closeImageViewer() {
+    const viewer = document.getElementById("image-viewer");
+    viewer.classList.add("hidden");
+    document.getElementById("image-viewer-img").src = "";
+  }
+
   function createBubble(m) {
     const div = document.createElement("div");
     div.className = "msg " + (m.role === "user" ? "user" : "assistant");
@@ -288,13 +306,18 @@
     }
 
     if (Array.isArray(m.images)) {
-      for (const src of m.images) {
-        const img = document.createElement("img");
-        img.className = "msg-img";
-        img.src = src;
-        img.alt = "attachment";
-        div.append(img);
-      }
+      const files = document.createElement("div");
+      files.className = "msg-files";
+      m.images.forEach((src, i) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "file-chip";
+        const label = Array.isArray(m.imageNames) ? (m.imageNames[i] || "image.jpg") : "image.jpg";
+        chip.textContent = "📎 " + label;
+        chip.addEventListener("click", () => openImageViewer(src, label));
+        files.append(chip);
+      });
+      div.append(files);
     }
 
     const text = document.createTextNode(m.text || "");
@@ -385,17 +408,16 @@
     const box = document.getElementById("attach-preview");
     box.textContent = "";
     if (!pendingImage) { box.classList.add("hidden"); return; }
-    const wrap = document.createElement("div");
-    wrap.className = "attach-thumb";
-    const img = document.createElement("img");
-    img.src = pendingImage.dataUrl;
+    const chip = document.createElement("span");
+    chip.className = "attach-chip";
+    chip.textContent = "📎 " + pendingImage.name;
     const rm = document.createElement("button");
     rm.type = "button";
     rm.className = "attach-remove";
     rm.textContent = "×";
     rm.addEventListener("click", () => setPendingImage(null));
-    wrap.append(img, rm);
-    box.append(wrap);
+    chip.append(rm);
+    box.append(chip);
     box.classList.remove("hidden");
   }
 
@@ -417,7 +439,8 @@
     if (!chat || (!trimmed && !pendingImage)) return;
 
     const images = pendingImage ? [pendingImage.dataUrl] : [];
-    addMessage(chat.id, "user", trimmed || "[Изображение]", images.length ? { images } : {});
+    const imageNames = pendingImage ? [pendingImage.name] : [];
+    addMessage(chat.id, "user", trimmed || "[Изображение]", images.length ? { images, imageNames } : {});
     setPendingImage(null);
     renderMessages();
 
@@ -469,12 +492,12 @@
       if (m.role === "user") {
         if (Array.isArray(m.images) && m.images.length) {
           const content = [];
-          const text = (m.text && m.text !== "[Изображение]") ? m.text : "Что на изображении?";
+          const text = ((m.text && m.text !== "[Изображение]") ? m.text : "Что на изображении?") + "\n\n" + BUILTIN_RULES;
           content.push({ type: "text", text });
           for (const src of m.images) content.push({ type: "image_url", image_url: { url: src } });
           messages.push({ role: "user", content });
         } else {
-          messages.push({ role: "user", content: m.text });
+          messages.push({ role: "user", content: (m.text || "") + "\n\n" + BUILTIN_RULES });
         }
       } else if (m.role === "assistant") {
         messages.push({ role: "assistant", content: m.text || "" });
@@ -1151,9 +1174,10 @@
       }
     });
 
-    // Прикрепление изображения
-    document.getElementById("btn-attach").addEventListener("click", () => {
-      document.getElementById("img-input").click();
+    // Прикрепление изображения: label сам открывает системный picker (надёжнее на мобильных)
+    document.getElementById("image-viewer-close").addEventListener("click", closeImageViewer);
+    document.getElementById("image-viewer").addEventListener("click", (e) => {
+      if (e.target.id === "image-viewer") closeImageViewer();
     });
     document.getElementById("img-input").addEventListener("change", async (e) => {
       const file = e.target.files && e.target.files[0];
