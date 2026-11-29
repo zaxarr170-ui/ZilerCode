@@ -245,7 +245,10 @@ public class OpencodeRuntime {
     /* ---------- Локальный HTTP/CONNECT прокси ---------- */
 
     private void handleProxy(Socket client) {
-        try (client) {
+        // CONNECT-туннель живёт в фоновых потоках после возврата из этого метода.
+        // Закрытый здесь сокет даёт ECONNRESET, поэтому для туннеля его не трогаем.
+        boolean tunnel = false;
+        try {
             client.setSoTimeout(300000);
             InputStream in = client.getInputStream();
             OutputStream out = client.getOutputStream();
@@ -268,7 +271,7 @@ public class OpencodeRuntime {
                     }
                 }
             }
-            byte[] body = length > 0 ? readFully(in, length) : new byte[0];
+            byte[] body = length > 0 ? readExact(in, length) : new byte[0];
 
             if (p[0].equalsIgnoreCase("CONNECT")) {
                 String[] hp = p[1].split(":", 2);
@@ -276,6 +279,7 @@ public class OpencodeRuntime {
                 Socket up = new Socket(InetAddress.getByName(hp[0]), port);
                 out.write("HTTP/1.1 200 Connection Established\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
                 out.flush();
+                tunnel = true;
                 pipe(client, up);
                 return;
             }
@@ -309,6 +313,13 @@ public class OpencodeRuntime {
             c.disconnect();
         } catch (Exception e) {
             Log.w(TAG, "proxy: " + e.getMessage());
+        } finally {
+            if (!tunnel) {
+                try {
+                    client.close();
+                } catch (Exception ignored) {
+                }
+            }
         }
     }
 
@@ -564,6 +575,19 @@ public class OpencodeRuntime {
             if (b.size() > 16384) break;
         }
         return c == -1 && b.size() == 0 ? null : b.toString("UTF-8");
+    }
+
+    private static byte[] readExact(InputStream in, int length) throws Exception {
+        ByteArrayOutputStream b = new ByteArrayOutputStream(Math.max(length, 0));
+        byte[] buf = new byte[8192];
+        int left = length;
+        while (left > 0) {
+            int n = in.read(buf, 0, Math.min(buf.length, left));
+            if (n < 0) break;
+            b.write(buf, 0, n);
+            left -= n;
+        }
+        return b.toByteArray();
     }
 
     private static byte[] readFully(InputStream in, int limit) throws Exception {
