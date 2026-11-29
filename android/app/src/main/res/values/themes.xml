@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.ZilerCode" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:statusBarColor">#0F0D14</item>
+        <item name="android:navigationBarColor">#0F0D14</item>
+        <item name="android:windowBackground">#0F0D14</item>
+    </style>
+</resources>

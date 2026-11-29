@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0f0d14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>ZilerCode</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="app">
+
+    <!-- ===== Экран: Чаты ===== -->
+    <main id="screen-chats" class="screen active">
+      <header class="topbar">
+        <div class="brand">
+          <span class="logo">Z</span>
+          <h1>ZilerCode</h1>
+        </div>
+        <button id="btn-new-chat" class="icon-btn" title="Новый чат" aria-label="Новый чат">＋</button>
+      </header>
+
+      <div class="search-wrap">
+        <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="chat-search" type="search" placeholder="Поиск чатов" autocomplete="off">
+      </div>
+
+      <ul id="chat-list" class="chat-list"></ul>
+
+      <div id="empty-chats" class="empty hidden">
+        <p>Пока нет чатов</p>
+        <p class="muted">Нажмите «＋», чтобы начать</p>
+      </div>
+    </main>
+
+    <!-- ===== Экран: Чат ===== -->
+    <main id="screen-chat" class="screen">
+      <header class="topbar chat-topbar">
+        <button id="btn-back" class="icon-btn" title="Назад" aria-label="Назад">←</button>
+        <h1 id="chat-title">Чат</h1>
+        <button id="btn-chat-menu" class="icon-btn" title="Меню" aria-label="Меню">⋯</button>
+      </header>
+
+      <div id="messages" class="messages"></div>
+
+      <form id="composer" class="composer">
+        <textarea id="msg-input" rows="1" placeholder="Сообщение…" autocomplete="off"></textarea>
+        <button type="submit" class="send-btn" title="Отправить" aria-label="Отправить">
+          <svg viewBox="0 0 24 24"><path d="M4 12 20 4l-4 16-4-7-8-1Z"/></svg>
+        </button>
+      </form>
+    </main>
+
+    <!-- ===== Экран: Настройки ===== -->
+    <main id="screen-settings" class="screen">
+      <header class="topbar"><h1>Настройки</h1></header>
+
+      <section class="settings-group">
+        <h2>Подключение</h2>
+        <button id="row-provider" class="settings-row">
+          <span>
+            <span class="row-title">Провайдер и API-ключ</span>
+            <span id="provider-value" class="row-sub">Не подключено</span>
+          </span>
+          <span class="row-arrow">›</span>
+        </button>
+        <p class="hint">OpenRouter, Ollama на ПК или любой OpenAI-совместимый сервер.</p>
+      </section>
+
+      <section class="settings-group">
+        <h2>Модель</h2>
+        <button id="row-model" class="settings-row">
+          <span>
+            <span class="row-title">Модель</span>
+            <span id="model-value" class="row-sub">—</span>
+          </span>
+          <span class="row-arrow">›</span>
+        </button>
+        <p class="hint">Это название для отображения. Реальная модель задаётся в «Провайдер и API-ключ».</p>
+      </section>
+
+      <section class="settings-group">
+        <h2>Правила модели</h2>
+        <button id="row-rules" class="settings-row">
+          <span>
+            <span class="row-title">Системные правила</span>
+            <span id="rules-value" class="row-sub">Загружается…</span>
+          </span>
+          <span class="row-arrow">›</span>
+        </button>
+        <p class="hint">Файл <code>rules.md</code> в папке ZilerCode. Модель читает его перед каждым ответом.</p>
+      </section>
+
+      <section class="settings-group">
+        <h2>Внешний вид</h2>
+        <div class="segmented" id="theme-seg">
+          <button data-theme-val="dark">Тёмная</button>
+          <button data-theme-val="light">Светлая</button>
+          <button data-theme-val="system">Системная</button>
+        </div>
+      </section>
+
+      <section class="settings-group">
+        <h2>Аккаунт</h2>
+        <button id="row-account" class="settings-row">
+          <span>
+            <span class="row-title">Войти или зарегистрироваться</span>
+            <span id="account-value" class="row-sub">Без аккаунта — как в MargyCode</span>
+          </span>
+          <span class="row-arrow">›</span>
+        </button>
+        <p class="hint">Вход через Google даёт профиль и основу для синхронизации. Модели подключаются отдельно.</p>
+      </section>
+
+      <section class="settings-group">
+        <h2>Синхронизация чатов</h2>
+        <div class="settings-row static">
+          <span>
+            <span class="row-title">Синхронизация</span>
+            <span class="row-sub">Появится позже, чаты хранятся локально</span>
+          </span>
+          <span class="badge">скоро</span>
+        </div>
+      </section>
+
+      <section class="settings-group">
+        <h2>Данные</h2>
+        <button id="row-export" class="settings-row">
+          <span class="row-title">Экспорт чатов (JSON)</span>
+          <span class="row-arrow">›</span>
+        </button>
+        <button id="row-clear" class="settings-row danger">
+          <span class="row-title">Очистить все чаты</span>
+          <span class="row-arrow">›</span>
+        </button>
+      </section>
+
+      <section class="settings-group">
+        <h2>О приложении</h2>
+        <div class="settings-row static">
+          <span>
+            <span class="row-title">ZilerCode</span>
+            <span class="row-sub">Версия 0.1.0 · прототип</span>
+          </span>
+        </div>
+        <p class="hint">Личный проект. Не для публикации.</p>
+      </section>
+    </main>
+
+    <!-- ===== Нижняя навигация ===== -->
+    <nav class="bottom-nav">
+      <button data-tab="chats" class="active">
+        <svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z"/></svg>
+        <span>Чаты</span>
+      </button>
+      <button data-tab="settings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.4 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7 7 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.4-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.2-.8.2-1.2Z"/></svg>
+        <span>Настройки</span>
+      </button>
+    </nav>
+
+    <!-- ===== Модалка выбора модели ===== -->
+    <div id="model-modal" class="modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-sheet">
+        <div class="modal-handle"></div>
+        <h2>Выбор модели</h2>
+        <p class="muted small">Список бесплатных моделей OpenCode. Сохраняется только выбор.</p>
+        <ul id="model-list" class="model-list"></ul>
+        <button id="model-close" class="modal-close">Закрыть</button>
+      </div>
+    </div>
+
+    <!-- ===== Модалка правил ===== -->
+    <div id="rules-modal" class="modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-sheet">
+        <div class="modal-handle"></div>
+        <h2>Правила модели</h2>
+        <p class="muted small">Эти правила отправляются модели как системное сообщение. Можно редактировать тут (сохранится в приложении) или менять файл <code>rules.md</code>.</p>
+        <label class="field">
+          <span>Правила</span>
+          <textarea id="rules-text" rows="10" placeholder="Напиши правила для модели…"></textarea>
+        </label>
+        <div id="rules-status" class="prov-status"></div>
+        <button id="rules-save" class="modal-close primary">Сохранить</button>
+        <button id="rules-reset" class="modal-close">Сбросить к rules.md</button>
+        <button id="rules-close" class="modal-close">Закрыть</button>
+      </div>
+    </div>
+
+    <!-- ===== Модалка аккаунта ===== -->
+    <div id="account-modal" class="modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-sheet">
+        <div class="modal-handle"></div>
+        <h2>Аккаунт</h2>
+        <p class="muted small">Вход через Google даёт профиль и будущую синхронизацию чатов. Модели подключаются отдельно, в «Провайдер и API-ключ».</p>
+
+        <div id="account-signed-out">
+          <label class="field">
+            <span>Google Client ID</span>
+            <input id="acc-client-id" type="text" placeholder="…apps.googleusercontent.com" autocomplete="off">
+          </label>
+          <button id="acc-save-client" class="modal-close">Сохранить Client ID</button>
+          <div id="google-btn" class="google-btn-wrap"></div>
+          <p id="acc-status" class="prov-status"></p>
+          <p class="hint">Client ID создаётся один раз: Google Cloud Console → Credentials → OAuth client ID → Web application.</p>
+        </div>
+
+        <div id="account-signed-in" class="hidden">
+          <div class="account-card">
+            <img id="acc-avatar" class="acc-avatar" alt="" referrerpolicy="no-referrer">
+            <div class="account-info">
+              <div id="acc-name" class="acc-name"></div>
+              <div id="acc-email" class="acc-email"></div>
+            </div>
+          </div>
+          <button id="acc-signout" class="modal-close danger">Выйти</button>
+        </div>
+
+        <button id="acc-close" class="modal-close">Закрыть</button>
+      </div>
+    </div>
+
+    <!-- ===== Модалка провайдера ===== -->
+    <div id="provider-modal" class="modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-sheet">
+        <div class="modal-handle"></div>
+        <h2>Провайдер</h2>
+        <p class="muted small">Подключение к OpenAI-совместимому API. Ключ хранится только на этом телефоне.</p>
+
+        <label class="field">
+          <span>Провайдер</span>
+          <select id="prov-preset">
+            <option value="openrouter">OpenRouter (бесплатные модели)</option>
+            <option value="gemini">Google Gemini (по аккаунту Google)</option>
+            <option value="ollama">Ollama на ПК</option>
+            <option value="custom">Свой сервер</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Base URL</span>
+          <input id="prov-base" type="url" placeholder="https://openrouter.ai/api/v1" autocomplete="off">
+        </label>
+
+        <label class="field">
+          <span>API-ключ</span>
+          <input id="prov-key" type="password" placeholder="sk-or-…" autocomplete="off">
+        </label>
+
+        <label class="field">
+          <span>ID модели</span>
+          <input id="prov-model" type="text" placeholder="openrouter/auto" autocomplete="off">
+        </label>
+
+        <div id="prov-status" class="prov-status"></div>
+
+        <button id="prov-save" class="modal-close primary">Сохранить</button>
+        <button id="prov-test" class="modal-close">Проверить подключение</button>
+        <button id="prov-clear" class="modal-close danger">Отключить провайдера</button>
+      </div>
+    </div>
+
+    <!-- ===== Меню чата ===== -->
+    <div id="chat-menu" class="modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-sheet">
+        <div class="modal-handle"></div>
+        <button id="menu-rename" class="settings-row">Переименовать</button>
+        <button id="menu-delete" class="settings-row danger">Удалить чат</button>
+        <button id="menu-cancel" class="modal-close">Отмена</button>
+      </div>
+    </div>
+
+  </div>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="js/app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
+  </script>
+</body>
+</html>

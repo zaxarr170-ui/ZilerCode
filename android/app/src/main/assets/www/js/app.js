@@ -1,0 +1,888 @@
+/* ===== ZilerCode 0.1.0 — прототип ===== */
+(() => {
+  "use strict";
+
+  const STORAGE_KEY = "zilercode.v1";
+
+  const MODELS = [
+    { id: "nemotron-3-5-super-vl-free", name: "Nemotron 3.5 Super VL Free", ctx: "1M" },
+    { id: "hy4-flash-free", name: "Hy4 flash Free", ctx: "1M" },
+    { id: "deepseek-v4-1-flash-free", name: "DeepSeek V4.1 Flash Free", ctx: "200k" },
+    { id: "tidepool-alpha-free", name: "Tidepool Alpha Free", ctx: "1M" },
+    { id: "seaglass-alpha-free", name: "Seaglass Alpha Free", ctx: "1M" },
+    { id: "iceman-free", name: "Iceman Free", ctx: "262k" },
+    { id: "flint-40b-free", name: "Flint 40B Free", ctx: "262k" },
+    { id: "beam-free", name: "Beam Free", ctx: "1M" },
+    { id: "mimo-v2-6-flash-free", name: "MiMo-V2.6-Flash Free", ctx: "200k" },
+    { id: "nemotron-3-5-lightning-free", name: "Nemotron 3.5 Lightning Free", ctx: "262k" },
+    { id: "biq-pickle", name: "Biq Pickle", ctx: "—" },
+  ];
+
+  const DEFAULT_STATE = {
+    chats: [],
+    activeChatId: null,
+    settings: {
+      theme: "dark",
+      modelId: "nemotron-3-5-super-vl-free",
+      provider: {
+        preset: "openrouter",
+        baseUrl: "",
+        apiKey: "",
+        modelId: "",
+      },
+      rulesOverride: "",
+    },
+    account: {
+      clientId: "",
+      profile: null,
+    },
+  };
+
+  const PRESETS = {
+    openrouter: {
+      baseUrl: "https://openrouter.ai/api/v1",
+      modelId: "openrouter/auto",
+    },
+    gemini: {
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+      modelId: "gemini-2.5-flash",
+    },
+    ollama: {
+      baseUrl: "http://192.168.1.100:11434/v1",
+      modelId: "llama3.2",
+    },
+    custom: {
+      baseUrl: "",
+      modelId: "",
+    },
+  };
+
+  let state = loadState();
+  let currentScreen = "chats";
+  let rulesText = "";
+
+  /* ---------- Хранилище ---------- */
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return structuredClone(DEFAULT_STATE);
+      const parsed = JSON.parse(raw);
+      return {
+        ...structuredClone(DEFAULT_STATE),
+        ...parsed,
+        settings: {
+          ...DEFAULT_STATE.settings,
+          ...(parsed.settings || {}),
+          provider: {
+            ...DEFAULT_STATE.settings.provider,
+            ...((parsed.settings || {}).provider || {}),
+          },
+        },
+        account: {
+          ...DEFAULT_STATE.account,
+          ...(parsed.account || {}),
+        },
+      };
+    } catch {
+      return structuredClone(DEFAULT_STATE);
+    }
+  }
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (e) {
+      console.warn("Не удалось сохранить состояние:", e);
+    }
+  }
+
+  /* ---------- Утилиты ---------- */
+
+  function uid() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+
+  function modelById(id) {
+    return MODELS.find((m) => m.id === id) || MODELS[0];
+  }
+
+  function fmtTime(iso) {
+    const d = new Date(iso);
+    const now = new Date();
+    const sameDay =
+      d.getDate() === now.getDate() &&
+      d.getMonth() === now.getMonth() &&
+      d.getFullYear() === now.getFullYear();
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    if (sameDay) return `${hh}:${mm}`;
+    return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}`;
+  }
+
+  function lastMessage(chat) {
+    return chat.messages.length ? chat.messages[chat.messages.length - 1] : null;
+  }
+
+  function activeChat() {
+    return state.chats.find((c) => c.id === state.activeChatId) || null;
+  }
+
+  /* ---------- Тема ---------- */
+
+  function applyTheme() {
+    const theme = state.settings.theme;
+    document.documentElement.setAttribute("data-theme", theme);
+    document.querySelectorAll("#theme-seg button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.themeVal === theme);
+    });
+  }
+
+  /* ---------- Навигация ---------- */
+
+  function showScreen(name) {
+    currentScreen = name;
+    document.querySelectorAll(".screen").forEach((s) => {
+      s.classList.toggle("active", s.id === "screen-" + name);
+    });
+    document.querySelectorAll(".bottom-nav button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tab === name);
+    });
+    document.querySelector(".bottom-nav").classList.toggle("hidden-nav", name === "chat");
+    if (name === "chats") renderChats();
+    if (name === "settings") renderSettings();
+    if (name === "chat") scrollMessagesToBottom();
+  }
+
+  function scrollMessagesToBottom() {
+    const box = document.getElementById("messages");
+    const toBottom = () => { box.scrollTop = box.scrollHeight; };
+    toBottom();
+    requestAnimationFrame(toBottom);
+    setTimeout(toBottom, 250);
+  }
+
+  /* ---------- Чаты ---------- */
+
+  function renderChats() {
+    const list = document.getElementById("chat-list");
+    const empty = document.getElementById("empty-chats");
+    const query = document.getElementById("chat-search").value.trim().toLowerCase();
+
+    const chats = [...state.chats]
+      .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+      .filter((c) => {
+        if (!query) return true;
+        if (c.title.toLowerCase().includes(query)) return true;
+        return c.messages.some((m) => m.text.toLowerCase().includes(query));
+      });
+
+    list.textContent = "";
+
+    for (const chat of chats) {
+      const li = document.createElement("li");
+      li.className = "chat-item";
+      li.dataset.id = chat.id;
+
+      const avatar = document.createElement("div");
+      avatar.className = "chat-avatar";
+      avatar.textContent = (chat.title || "Ч").trim().charAt(0).toUpperCase();
+
+      const info = document.createElement("div");
+      info.className = "chat-info";
+
+      const name = document.createElement("div");
+      name.className = "chat-name";
+      name.textContent = chat.title;
+
+      const preview = document.createElement("div");
+      preview.className = "chat-preview";
+      const lm = lastMessage(chat);
+      preview.textContent = lm ? lm.text : "Пустой чат";
+
+      info.append(name, preview);
+
+      const time = document.createElement("div");
+      time.className = "chat-time";
+      time.textContent = fmtTime(chat.updatedAt);
+
+      li.append(avatar, info, time);
+      list.append(li);
+    }
+
+    empty.classList.toggle("hidden", chats.length > 0);
+  }
+
+  function createChat() {
+    const chat = {
+      id: uid(),
+      title: "Новый чат",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      messages: [],
+    };
+    state.chats.push(chat);
+    state.activeChatId = chat.id;
+    saveState();
+    openChat(chat.id);
+  }
+
+  function openChat(id) {
+    const chat = state.chats.find((c) => c.id === id);
+    if (!chat) return;
+    state.activeChatId = id;
+    saveState();
+    document.getElementById("chat-title").textContent = chat.title;
+    renderMessages();
+    showScreen("chat");
+    document.getElementById("msg-input").focus();
+  }
+
+  function deleteChat(id) {
+    state.chats = state.chats.filter((c) => c.id !== id);
+    if (state.activeChatId === id) state.activeChatId = null;
+    saveState();
+    renderChats();
+    showScreen("chats");
+  }
+
+  /* ---------- Сообщения ---------- */
+
+  function createBubble(m) {
+    const div = document.createElement("div");
+    div.className = "msg " + (m.role === "user" ? "user" : "assistant");
+
+    const text = document.createTextNode(m.text);
+    const time = document.createElement("span");
+    time.className = "msg-time";
+    time.textContent = fmtTime(m.at);
+    div.append(text, time);
+
+    return { div, text };
+  }
+
+  function renderMessages() {
+    const chat = activeChat();
+    const box = document.getElementById("messages");
+    box.textContent = "";
+    if (!chat) return;
+
+    for (const m of chat.messages) {
+      box.append(createBubble(m).div);
+    }
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function isNearBottom(box) {
+    return box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  }
+
+  function addMessage(chatId, role, text) {
+    const chat = state.chats.find((c) => c.id === chatId);
+    if (!chat) return;
+    chat.messages.push({ role, text, at: new Date().toISOString() });
+    chat.updatedAt = new Date().toISOString();
+
+    if (chat.title === "Новый чат" && role === "user") {
+      const t = text.trim().replace(/\s+/g, " ");
+      chat.title = t.length > 28 ? t.slice(0, 28).trimEnd() + "…" : t || "Новый чат";
+      document.getElementById("chat-title").textContent = chat.title;
+    }
+    saveState();
+  }
+
+  function providerReady() {
+    const p = state.settings.provider;
+    return Boolean(p.baseUrl && p.modelId);
+  }
+
+  function sendMessage(text) {
+    const chat = activeChat();
+    if (!chat || !text.trim()) return;
+
+    addMessage(chat.id, "user", text.trim());
+    renderMessages();
+
+    if (providerReady()) {
+      streamAssistantReply(chat).catch((e) => {
+        addMessage(chat.id, "assistant", "Ошибка подключения: " + e.message);
+        renderMessages();
+      });
+      return;
+    }
+
+    const model = modelById(state.settings.modelId);
+    setTimeout(() => {
+      const reply =
+        `Это демо-ответ. Модель «${model.name}» пока не подключена. ` +
+        `Откройте Настройки → «Провайдер и API-ключ», чтобы подключить настоящую модель.`;
+      addMessage(chat.id, "assistant", reply);
+      renderMessages();
+    }, 500);
+  }
+
+  async function loadRules() {
+    // Приоритет: локальный override из настроек, иначе файл rules.md рядом с приложением
+    const override = (state.settings.rulesOverride || "").trim();
+    if (override) {
+      rulesText = override;
+      return;
+    }
+    try {
+      const res = await fetch("./rules.md", { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      rulesText = (await res.text()).trim();
+    } catch (e) {
+      console.warn("Не удалось загрузить rules.md:", e);
+      rulesText = "";
+    }
+  }
+
+  async function streamAssistantReply(chat) {
+    const prov = state.settings.provider;
+    const base = prov.baseUrl.replace(/\/+$/, "");
+    const url = base + "/chat/completions";
+
+    const messages = [];
+    if (rulesText) {
+      messages.push({ role: "system", content: rulesText });
+    }
+    for (const m of chat.messages) {
+      if (m.role === "user" || m.role === "assistant") {
+        messages.push({ role: m.role, content: m.text });
+      }
+    }
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(prov.apiKey ? { Authorization: "Bearer " + prov.apiKey } : {}),
+      },
+      body: JSON.stringify({
+        model: prov.modelId,
+        messages,
+        stream: true,
+      }),
+    });
+
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new Error(`HTTP ${res.status}${body ? " — " + body.slice(0, 160) : ""}`);
+    }
+
+    const msg = { role: "assistant", text: "", at: new Date().toISOString() };
+    chat.messages.push(msg);
+
+    const box = document.getElementById("messages");
+    const bubble = createBubble(msg);
+    box.append(bubble.div);
+    box.scrollTop = box.scrollHeight;
+
+    const contentType = res.headers.get("content-type") || "";
+
+    if (!res.body || contentType.includes("application/json")) {
+      const data = await res.json();
+      msg.text = data.choices?.[0]?.message?.content || data.choices?.[0]?.text || "";
+      bubble.text.data = msg.text || "(пустой ответ)";
+    } else {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const lines = buffer.split("\n");
+        buffer = lines.pop();
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const payload = trimmed.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+
+          try {
+            const chunk = JSON.parse(payload);
+            const delta = chunk.choices?.[0]?.delta?.content;
+            if (delta) {
+              msg.text += delta;
+              bubble.text.data = msg.text;
+              if (isNearBottom(box)) box.scrollTop = box.scrollHeight;
+            }
+          } catch {
+            /* пропускаем неполные куски */
+          }
+        }
+      }
+
+      if (!msg.text) bubble.text.data = "(пустой ответ)";
+    }
+
+    chat.updatedAt = new Date().toISOString();
+    saveState();
+    renderChats();
+  }
+
+  /* ---------- Настройки ---------- */
+
+  function renderSettings() {
+    document.getElementById("model-value").textContent =
+      modelById(state.settings.modelId).name;
+
+    const p = state.settings.provider;
+    let provText = "Не подключено — демо-ответы";
+    if (p.baseUrl && p.modelId) {
+      let host = p.baseUrl;
+      try { host = new URL(p.baseUrl).host; } catch { /* оставляем как есть */ }
+      provText = `${host} · ${p.modelId}`;
+    }
+    document.getElementById("provider-value").textContent = provText;
+
+    const rulesLabel = state.settings.rulesOverride.trim()
+      ? "Свои правила (сохранены в приложении)"
+      : (rulesText ? `Из rules.md · ${rulesText.length} симв.` : "Файл rules.md не загружен");
+    document.getElementById("rules-value").textContent = rulesLabel;
+
+    const acc = state.account.profile;
+    document.getElementById("account-value").textContent = acc
+      ? `${acc.name} · ${acc.email}`
+      : "Без аккаунта — как в MargyCode";
+
+    document.querySelectorAll("#theme-seg button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.themeVal === state.settings.theme);
+    });
+  }
+
+  /* ---------- Аккаунт ---------- */
+
+  function openAccountModal() {
+    document.getElementById("acc-client-id").value = state.account.clientId || "";
+    renderAccountState();
+    document.getElementById("account-modal").classList.remove("hidden");
+  }
+
+  function closeAccountModal() {
+    document.getElementById("account-modal").classList.add("hidden");
+  }
+
+  function renderAccountState() {
+    const profile = state.account.profile;
+    const signedOut = document.getElementById("account-signed-out");
+    const signedIn = document.getElementById("account-signed-in");
+
+    signedOut.classList.toggle("hidden", Boolean(profile));
+    signedIn.classList.toggle("hidden", !profile);
+
+    if (profile) {
+      document.getElementById("acc-name").textContent = profile.name || "Google-пользователь";
+      document.getElementById("acc-email").textContent = profile.email || "";
+
+      const img = document.getElementById("acc-avatar");
+      if (profile.picture) {
+        img.src = profile.picture;
+        img.classList.remove("hidden");
+      } else {
+        img.removeAttribute("src");
+        img.classList.add("hidden");
+      }
+    } else {
+      renderGoogleButton();
+    }
+
+    renderSettings();
+  }
+
+  function saveClientId() {
+    state.account.clientId = document.getElementById("acc-client-id").value.trim();
+    saveState();
+    renderGoogleButton();
+  }
+
+  function renderGoogleButton() {
+    const wrap = document.getElementById("google-btn");
+    const status = document.getElementById("acc-status");
+    wrap.textContent = "";
+    status.textContent = "";
+    status.className = "prov-status";
+
+    const clientId = state.account.clientId;
+    if (!clientId) {
+      status.textContent = "Вставьте Client ID, чтобы включить вход через Google.";
+      return;
+    }
+
+    if (!window.google || !google.accounts || !google.accounts.id) {
+      status.textContent = "Загружаю Google-вход…";
+      setTimeout(renderGoogleButton, 600);
+      return;
+    }
+
+    try {
+      google.accounts.id.initialize({
+        client_id: clientId,
+        callback: onGoogleCredential,
+        auto_select: false,
+      });
+      google.accounts.id.renderButton(wrap, {
+        theme: "filled_black",
+        size: "large",
+        shape: "pill",
+        text: "continue_with",
+        locale: "ru",
+      });
+    } catch (e) {
+      status.textContent = "Ошибка Google-входа: " + e.message;
+      status.classList.add("err");
+    }
+  }
+
+  function onGoogleCredential(response) {
+    try {
+      const payload = decodeJwt(response.credential);
+      state.account.profile = {
+        sub: payload.sub,
+        name: payload.name || payload.given_name || "Google-пользователь",
+        email: payload.email || "",
+        picture: payload.picture || "",
+      };
+      saveState();
+      renderAccountState();
+    } catch (e) {
+      const status = document.getElementById("acc-status");
+      status.textContent = "Не удалось прочитать ответ Google: " + e.message;
+      status.classList.add("err");
+    }
+  }
+
+  function signOutAccount() {
+    if (window.google && google.accounts && google.accounts.id) {
+      try { google.accounts.id.disableAutoSelect(); } catch { /* ок */ }
+    }
+    state.account.profile = null;
+    saveState();
+    renderAccountState();
+  }
+
+  function decodeJwt(token) {
+    const part = token.split(".")[1];
+    const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+    const json = decodeURIComponent(
+      atob(b64)
+        .split("")
+        .map((c) => "%" + c.charCodeAt(0).toString(16).padStart(2, "0"))
+        .join("")
+    );
+    return JSON.parse(json);
+  }
+
+  /* ---------- Правила ---------- */
+
+  function openRulesModal() {
+    document.getElementById("rules-text").value =
+      state.settings.rulesOverride.trim() || rulesText || "";
+    const status = document.getElementById("rules-status");
+    status.textContent = state.settings.rulesOverride.trim()
+      ? "Сейчас используются правила, сохранённые в приложении."
+      : "Сейчас используются правила из файла rules.md.";
+    status.className = "prov-status";
+    document.getElementById("rules-modal").classList.remove("hidden");
+  }
+
+  function closeRulesModal() {
+    document.getElementById("rules-modal").classList.add("hidden");
+  }
+
+  async function saveRules() {
+    const text = document.getElementById("rules-text").value;
+    state.settings.rulesOverride = text;
+    saveState();
+    await loadRules();
+    renderSettings();
+    const status = document.getElementById("rules-status");
+    status.textContent = "Сохранено. Модель будет использовать эти правила.";
+    status.className = "prov-status ok";
+  }
+
+  async function resetRules() {
+    state.settings.rulesOverride = "";
+    saveState();
+    await loadRules();
+    renderSettings();
+    document.getElementById("rules-text").value = rulesText || "";
+    const status = document.getElementById("rules-status");
+    status.textContent = rulesText
+      ? "Сброшено к rules.md."
+      : "Override убран, но rules.md не удалось загрузить.";
+    status.className = "prov-status" + (rulesText ? " ok" : " err");
+  }
+
+  /* ---------- Провайдер ---------- */
+
+  function openProviderModal() {
+    const p = state.settings.provider;
+    document.getElementById("prov-preset").value = p.preset || "openrouter";
+    document.getElementById("prov-base").value = p.baseUrl || "";
+    document.getElementById("prov-key").value = p.apiKey || "";
+    document.getElementById("prov-model").value = p.modelId || "";
+    const status = document.getElementById("prov-status");
+    status.textContent = "";
+    status.className = "prov-status";
+    document.getElementById("provider-modal").classList.remove("hidden");
+  }
+
+  function closeProviderModal() {
+    document.getElementById("provider-modal").classList.add("hidden");
+  }
+
+  function applyPreset(name) {
+    const preset = PRESETS[name] || PRESETS.custom;
+    document.getElementById("prov-base").value = preset.baseUrl;
+    document.getElementById("prov-model").value = preset.modelId;
+    const status = document.getElementById("prov-status");
+    status.textContent = "";
+    status.className = "prov-status";
+  }
+
+  function saveProvider() {
+    state.settings.provider = {
+      preset: document.getElementById("prov-preset").value,
+      baseUrl: document.getElementById("prov-base").value.trim(),
+      apiKey: document.getElementById("prov-key").value.trim(),
+      modelId: document.getElementById("prov-model").value.trim(),
+    };
+    saveState();
+    renderSettings();
+    closeProviderModal();
+  }
+
+  function clearProvider() {
+    state.settings.provider = {
+      preset: "openrouter",
+      baseUrl: "",
+      apiKey: "",
+      modelId: "",
+    };
+    saveState();
+    renderSettings();
+    closeProviderModal();
+  }
+
+  async function testProvider() {
+    const status = document.getElementById("prov-status");
+    const base = document.getElementById("prov-base").value.trim().replace(/\/+$/, "");
+    const key = document.getElementById("prov-key").value.trim();
+
+    status.textContent = "Проверяю…";
+    status.className = "prov-status";
+
+    try {
+      const res = await fetch(base + "/models", {
+        headers: key ? { Authorization: "Bearer " + key } : {},
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      const count = Array.isArray(data.data) ? data.data.length : 0;
+      status.textContent = count
+        ? `Успешно. Доступно моделей: ${count}`
+        : "Сервер ответил, но список моделей пуст";
+      status.classList.add("ok");
+    } catch (e) {
+      status.textContent = "Не удалось: " + e.message;
+      status.classList.add("err");
+    }
+  }
+
+  function openModelModal() {
+    const list = document.getElementById("model-list");
+    list.textContent = "";
+
+    for (const m of MODELS) {
+      const li = document.createElement("li");
+      li.dataset.id = m.id;
+      li.classList.toggle("selected", m.id === state.settings.modelId);
+
+      const left = document.createElement("span");
+      left.textContent = m.name;
+
+      const meta = document.createElement("span");
+      meta.className = "model-meta";
+      meta.textContent = `${m.ctx} контекст · бесплатно`;
+      left.append(meta);
+
+      const check = document.createElement("span");
+      check.className = "check";
+      check.textContent = m.id === state.settings.modelId ? "✓" : "";
+
+      li.append(left, check);
+      list.append(li);
+    }
+
+    document.getElementById("model-modal").classList.remove("hidden");
+  }
+
+  function closeModelModal() {
+    document.getElementById("model-modal").classList.add("hidden");
+  }
+
+  function exportChats() {
+    const data = JSON.stringify(state, null, 2);
+    const blob = new Blob([data], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `zilercode-chats-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  function clearChats() {
+    if (!confirm("Удалить все чаты? Это нельзя отменить.")) return;
+    state.chats = [];
+    state.activeChatId = null;
+    saveState();
+    renderChats();
+    alert("Все чаты удалены.");
+  }
+
+  /* ---------- События ---------- */
+
+  function bindEvents() {
+    // Нижняя навигация
+    document.querySelectorAll(".bottom-nav button").forEach((b) => {
+      b.addEventListener("click", () => showScreen(b.dataset.tab));
+    });
+
+    // Чаты
+    document.getElementById("btn-new-chat").addEventListener("click", createChat);
+    document.getElementById("chat-search").addEventListener("input", renderChats);
+
+    document.getElementById("chat-list").addEventListener("click", (e) => {
+      const item = e.target.closest(".chat-item");
+      if (item) openChat(item.dataset.id);
+    });
+
+    // Чат
+    document.getElementById("btn-back").addEventListener("click", () => showScreen("chats"));
+
+    document.getElementById("composer").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const input = document.getElementById("msg-input");
+      const text = input.value;
+      input.value = "";
+      input.style.height = "auto";
+      sendMessage(text);
+    });
+
+    const input = document.getElementById("msg-input");
+    input.addEventListener("input", () => {
+      input.style.height = "auto";
+      input.style.height = Math.min(input.scrollHeight, 120) + "px";
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        document.getElementById("composer").requestSubmit();
+      }
+    });
+
+    // Меню чата
+    document.getElementById("btn-chat-menu").addEventListener("click", () => {
+      document.getElementById("chat-menu").classList.remove("hidden");
+    });
+    document.getElementById("menu-cancel").addEventListener("click", () => {
+      document.getElementById("chat-menu").classList.add("hidden");
+    });
+    document.querySelector("#chat-menu .modal-backdrop").addEventListener("click", () => {
+      document.getElementById("chat-menu").classList.add("hidden");
+    });
+
+    document.getElementById("menu-rename").addEventListener("click", () => {
+      const chat = activeChat();
+      if (!chat) return;
+      const name = prompt("Название чата:", chat.title);
+      if (name !== null && name.trim()) {
+        chat.title = name.trim();
+        saveState();
+        document.getElementById("chat-title").textContent = chat.title;
+        renderChats();
+      }
+      document.getElementById("chat-menu").classList.add("hidden");
+    });
+
+    document.getElementById("menu-delete").addEventListener("click", () => {
+      const chat = activeChat();
+      document.getElementById("chat-menu").classList.add("hidden");
+      if (!chat) return;
+      if (confirm(`Удалить чат «${chat.title}»?`)) deleteChat(chat.id);
+    });
+
+    // Тема
+    document.getElementById("theme-seg").addEventListener("click", (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      state.settings.theme = btn.dataset.themeVal;
+      saveState();
+      applyTheme();
+    });
+
+    // Модель
+    document.getElementById("row-model").addEventListener("click", openModelModal);
+    document.getElementById("model-close").addEventListener("click", closeModelModal);
+    document.querySelector("#model-modal .modal-backdrop").addEventListener("click", closeModelModal);
+
+    document.getElementById("model-list").addEventListener("click", (e) => {
+      const li = e.target.closest("li");
+      if (!li) return;
+      state.settings.modelId = li.dataset.id;
+      saveState();
+      renderSettings();
+      closeModelModal();
+    });
+
+    // Правила
+    document.getElementById("row-rules").addEventListener("click", openRulesModal);
+    document.getElementById("rules-save").addEventListener("click", saveRules);
+    document.getElementById("rules-reset").addEventListener("click", resetRules);
+    document.getElementById("rules-close").addEventListener("click", closeRulesModal);
+    document.querySelector("#rules-modal .modal-backdrop").addEventListener("click", closeRulesModal);
+
+    // Провайдер
+    document.getElementById("row-provider").addEventListener("click", openProviderModal);
+    document.getElementById("prov-preset").addEventListener("change", (e) => applyPreset(e.target.value));
+    document.getElementById("prov-save").addEventListener("click", saveProvider);
+    document.getElementById("prov-test").addEventListener("click", testProvider);
+    document.getElementById("prov-clear").addEventListener("click", clearProvider);
+    document.querySelector("#provider-modal .modal-backdrop").addEventListener("click", closeProviderModal);
+
+    // Аккаунт
+    document.getElementById("row-account").addEventListener("click", openAccountModal);
+    document.getElementById("acc-close").addEventListener("click", closeAccountModal);
+    document.getElementById("acc-save-client").addEventListener("click", saveClientId);
+    document.getElementById("acc-signout").addEventListener("click", signOutAccount);
+    document.querySelector("#account-modal .modal-backdrop").addEventListener("click", closeAccountModal);
+
+    // Данные
+    document.getElementById("row-export").addEventListener("click", exportChats);
+    document.getElementById("row-clear").addEventListener("click", clearChats);
+  }
+
+  /* ---------- Старт ---------- */
+
+  const onViewportChange = () => {
+    if (currentScreen === "chat") scrollMessagesToBottom();
+  };
+  window.addEventListener("resize", onViewportChange);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", onViewportChange);
+  }
+
+  applyTheme();
+  bindEvents();
+  showScreen("chats");
+  loadRules().then(() => {
+    if (currentScreen === "settings") renderSettings();
+  });
+})();
