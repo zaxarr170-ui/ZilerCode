@@ -3,6 +3,9 @@ package com.zilercode.app;
 import android.content.Context;
 import android.util.Log;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -31,6 +34,7 @@ public class ConsoleServer {
     private static final String LOCAL_BASE = "http://127.0.0.1:4098/v1";
 
     private final Context ctx;
+    private final OpencodeRuntime opencode;
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private ServerSocket server;
     private volatile boolean running = false;
@@ -39,11 +43,13 @@ public class ConsoleServer {
 
     public ConsoleServer(Context ctx) {
         this.ctx = ctx.getApplicationContext();
+        this.opencode = new OpencodeRuntime(this.ctx);
     }
 
     public void start() {
         if (running) return;
         try {
+            opencode.start();
             server = new ServerSocket();
             server.setReuseAddress(true);
             server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 32);
@@ -57,6 +63,7 @@ public class ConsoleServer {
 
     public void stop() {
         running = false;
+        opencode.stop();
         try {
             if (server != null) server.close();
         } catch (IOException ignored) {
@@ -141,7 +148,8 @@ public class ConsoleServer {
         String p = req.path;
 
         if (p.equals("/health")) {
-            sendJson(out, 200, "{\"ok\":true,\"service\":\"zilercode-android\",\"provider\":\"zen\",\"port\":" + PORT + "}");
+            sendJson(out, 200, "{\"ok\":true,\"service\":\"zilercode-android\",\"provider\":\"zen\",\"port\":" + PORT
+                    + ",\"opencode\":" + JSONObject.quote(opencode.status()) + "}");
             return;
         }
 
@@ -205,8 +213,65 @@ public class ConsoleServer {
 
     /* ---------- Прокси чата (SSE стримится вживую) ---------- */
 
+    private void proxyViaOpencode(Request req, OutputStream out) throws IOException {
+        out.write("HTTP/1.1 200 OK\r\n".getBytes(StandardCharsets.US_ASCII));
+        out.write("Content-Type: text/event-stream; charset=utf-8\r\n".getBytes(StandardCharsets.US_ASCII));
+        out.write(cors());
+        out.write("Cache-Control: no-cache\r\n".getBytes(StandardCharsets.US_ASCII));
+        out.write("Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+
+        try {
+            JSONObject body = new JSONObject(new String(req.body, StandardCharsets.UTF_8));
+            String model = body.optString("model", "big-pickle");
+            JSONArray messages = body.optJSONArray("messages");
+            if (messages == null) throw new Exception("messages missing");
+            opencode.chat(model, messages, (kind, delta) -> sendSse(out, kind, delta));
+        } catch (Exception e) {
+            Log.e(TAG, "opencode chat failed", e);
+            sendSse(out, "error", String.valueOf(e.getMessage()));
+        }
+
+        out.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+    }
+
+    private void sendSse(OutputStream out, String kind, String delta) {
+        try {
+            JSONObject chunk = new JSONObject();
+            chunk.put("id", "chatcmpl-" + System.currentTimeMillis());
+            chunk.put("object", "chat.completion.chunk");
+            JSONObject choice = new JSONObject();
+            choice.put("index", 0);
+            JSONObject d = new JSONObject();
+            if ("reasoning".equals(kind)) d.put("reasoning_content", delta);
+            else if ("error".equals(kind)) d.put("content", "\n\n[ошибка: " + delta + "]");
+            else d.put("content", delta);
+            choice.put("delta", d);
+            choice.put("finish_reason", JSONObject.NULL);
+            JSONArray choices = new JSONArray();
+            choices.put(choice);
+            chunk.put("choices", choices);
+
+            String line = "data: " + chunk.toString() + "\n\n";
+            byte[] b = line.getBytes(StandardCharsets.UTF_8);
+            out.write((Integer.toHexString(b.length) + "\r\n").getBytes(StandardCharsets.US_ASCII));
+            out.write(b);
+            out.write("\r\n".getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+        } catch (Exception e) {
+            Log.w(TAG, "sse: " + e.getMessage());
+        }
+    }
+
     private void proxyChat(Request req, OutputStream out) throws IOException {
-        // Сначала пробуем уже поднятый opencode serve — он проходит лимиты Zen,
+        // Встроенный opencode — основной транспорт, он проходит лимиты анонимного Zen.
+        if (opencode != null && opencode.ready()) {
+            proxyViaOpencode(req, out);
+            return;
+        }
+
+        // fallback: уже поднятый opencode serve или прямой Zen.
         // если консоль Termux запущена. Иначе идём напрямую в Zen.
         String[] bases = new String[]{LOCAL_BASE, ZEN_BASE};
         Exception last = null;
