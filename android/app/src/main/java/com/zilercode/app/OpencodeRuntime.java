@@ -31,9 +31,8 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class OpencodeRuntime {
     private static final String TAG = "ZCOpencode";
-    private static final int PORT = 4098;
-    private static final int PROXY_PORT = 8080;
-    private static final String BASE = "http://127.0.0.1:" + PORT;
+    private static final int BASE_PORT = 4098;
+    private static final int BASE_PROXY_PORT = 8080;
 
     public interface DeltaSink {
         void emit(String kind, String delta);
@@ -44,6 +43,8 @@ public class OpencodeRuntime {
     private final File libDir;
     private Process process;
     private ServerSocket proxy;
+    private volatile int port = BASE_PORT;
+    private volatile int proxyPort = BASE_PROXY_PORT;
     private volatile boolean running = false;
     private volatile boolean proxyRunning = false;
     private final AtomicReference<String> lastError = new AtomicReference<>("not started");
@@ -60,6 +61,7 @@ public class OpencodeRuntime {
             prepareHome();
             writeCaBundle();
             startProxy();
+            port = pickFreePort(BASE_PORT);
             startBinary();
             running = true;
             lastError.set("starting");
@@ -86,13 +88,18 @@ public class OpencodeRuntime {
         }
     }
 
+    public String base() {
+        return "http://127.0.0.1:" + port;
+    }
+
     public String status() {
-        return running ? (ready() ? "running" : "starting") : ("error: " + lastError.get());
+        return running ? (ready() ? "running @" + port : "starting @" + port)
+                : ("error: " + lastError.get());
     }
 
     public boolean ready() {
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL(BASE + "/session").openConnection();
+            HttpURLConnection c = (HttpURLConnection) new URL(base() + "/session").openConnection();
             c.setRequestMethod("GET");
             c.setConnectTimeout(1500);
             c.setReadTimeout(1500);
@@ -140,10 +147,41 @@ public class OpencodeRuntime {
         }
     }
 
+    private int pickFreePort(int from) throws Exception {
+        java.io.IOException last = null;
+        for (int candidate = from; candidate < from + 10; candidate++) {
+            ServerSocket s = new ServerSocket();
+            try {
+                s.setReuseAddress(true);
+                s.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), candidate));
+                s.close();
+                return candidate;
+            } catch (java.io.IOException e) {
+                last = e;
+                try { s.close(); } catch (java.io.IOException ignored) { }
+            }
+        }
+        throw last != null ? last : new Exception("no free opencode port");
+    }
+
     private void startProxy() throws Exception {
-        proxy = new ServerSocket();
-        proxy.setReuseAddress(true);
-        proxy.bind(new java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), PROXY_PORT), 32);
+        java.io.IOException last = null;
+        // Порты 4098 и 8080 могут быть заняты другой консолью (например, MargyCode).
+        for (int candidate = BASE_PROXY_PORT; candidate < BASE_PROXY_PORT + 10; candidate++) {
+            ServerSocket s = new ServerSocket();
+            try {
+                s.setReuseAddress(true);
+                s.bind(new java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), candidate), 32);
+                proxy = s;
+                proxyPort = candidate;
+                last = null;
+                break;
+            } catch (java.io.IOException e) {
+                last = e;
+                try { s.close(); } catch (java.io.IOException ignored) { }
+            }
+        }
+        if (proxy == null) throw last != null ? last : new Exception("no free proxy port");
         proxyRunning = true;
         new Thread(this::proxyLoop, "zc-proxy").start();
     }
@@ -164,7 +202,7 @@ public class OpencodeRuntime {
         if (!bin.exists()) throw new Exception("libopencode.so not found in " + libDir);
         if (!bin.canExecute() && !bin.setExecutable(true)) throw new Exception("cannot exec " + bin);
 
-        String[] cmd = {bin.getAbsolutePath(), "serve", "--hostname", "127.0.0.1", "--port", String.valueOf(PORT)};
+        String[] cmd = {bin.getAbsolutePath(), "serve", "--hostname", "127.0.0.1", "--port", String.valueOf(port)};
         String[] env = {
                 "HOME=" + home.getAbsolutePath(),
                 "XDG_CONFIG_HOME=" + new File(home, "config").getAbsolutePath(),
@@ -175,10 +213,10 @@ public class OpencodeRuntime {
                 "TMP=" + new File(home, "tmp").getAbsolutePath(),
                 "TERM=xterm-256color",
                 "LANG=en_US.UTF-8",
-                "HTTP_PROXY=http://127.0.0.1:" + PROXY_PORT,
-                "http_proxy=http://127.0.0.1:" + PROXY_PORT,
-                "HTTPS_PROXY=http://127.0.0.1:" + PROXY_PORT,
-                "https_proxy=http://127.0.0.1:" + PROXY_PORT,
+                "HTTP_PROXY=http://127.0.0.1:" + proxyPort,
+                "http_proxy=http://127.0.0.1:" + proxyPort,
+                "HTTPS_PROXY=http://127.0.0.1:" + proxyPort,
+                "https_proxy=http://127.0.0.1:" + proxyPort,
                 "NO_PROXY=localhost,127.0.0.1",
                 "no_proxy=localhost,127.0.0.1",
                 "LD_LIBRARY_PATH=" + libDir.getAbsolutePath(),
@@ -379,7 +417,7 @@ public class OpencodeRuntime {
     private void readEvents(String sid, ArrayBlockingQueue<Object[]> q, AtomicReference<Exception> error) {
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(BASE + "/event").openConnection();
+            c = (HttpURLConnection) new URL(base() + "/event").openConnection();
             c.setRequestMethod("GET");
             c.setRequestProperty("Accept", "text/event-stream");
             c.setConnectTimeout(10000);
@@ -494,7 +532,7 @@ public class OpencodeRuntime {
     }
 
     private String request(String method, String path, String body, int timeout) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(BASE + path).openConnection();
+        HttpURLConnection c = (HttpURLConnection) new URL(base() + path).openConnection();
         c.setRequestMethod(method);
         c.setConnectTimeout(10000);
         c.setReadTimeout(timeout);

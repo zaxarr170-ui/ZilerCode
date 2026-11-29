@@ -35,7 +35,7 @@ public class ConsoleServer {
     private static final String TAG = "ZCConsole";
     private static final int BASE_PORT = 8794;
     private static final String ZEN_BASE = "https://opencode.ai/zen/v1";
-    private static final String LOCAL_BASE = "http://127.0.0.1:4098/v1";
+    private String localBase() { return opencode.base() + "/v1"; }
 
     private final Context ctx;
     private final OpencodeRuntime opencode;
@@ -213,7 +213,7 @@ public class ConsoleServer {
             return modelsCache;
         }
 
-        for (String base : new String[]{LOCAL_BASE, ZEN_BASE}) {
+        for (String base : new String[]{localBase(), ZEN_BASE}) {
             try {
                 HttpURLConnection c = (HttpURLConnection) new URL(base + "/models").openConnection();
                 c.setRequestMethod("GET");
@@ -306,7 +306,7 @@ public class ConsoleServer {
 
         // fallback: уже поднятый opencode serve или прямой Zen.
         // если консоль Termux запущена. Иначе идём напрямую в Zen.
-        String[] bases = new String[]{LOCAL_BASE, ZEN_BASE};
+        String[] bases = new String[]{localBase(), ZEN_BASE};
         Exception last = null;
 
         for (String base : bases) {
@@ -316,7 +316,7 @@ public class ConsoleServer {
                 c.setRequestMethod("POST");
                 c.setDoOutput(true);
                 c.setDoInput(true);
-                c.setConnectTimeout(base.equals(LOCAL_BASE) ? 1500 : 15000);
+                c.setConnectTimeout(base.equals(localBase()) ? 1500 : 15000);
                 c.setReadTimeout(300000);
                 c.setRequestProperty("Content-Type", req.contentType != null ? req.contentType : "application/json");
                 c.setRequestProperty("Accept", "text/event-stream, application/json");
