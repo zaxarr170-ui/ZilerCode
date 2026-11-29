@@ -153,7 +153,7 @@ public class OpencodeRuntime {
             ServerSocket s = new ServerSocket();
             try {
                 s.setReuseAddress(true);
-                s.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), candidate));
+                s.bind(new java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), candidate));
                 s.close();
                 return candidate;
             } catch (java.io.IOException e) {
