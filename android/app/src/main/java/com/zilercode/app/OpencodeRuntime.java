@@ -19,7 +19,11 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicReference;
@@ -48,6 +52,7 @@ public class OpencodeRuntime {
     private volatile boolean running = false;
     private volatile boolean proxyRunning = false;
     private final AtomicReference<String> lastError = new AtomicReference<>("not started");
+    private final List<String> logLines = Collections.synchronizedList(new ArrayList<>());
 
     public OpencodeRuntime(Context ctx) {
         this.ctx = ctx.getApplicationContext();
@@ -65,11 +70,30 @@ public class OpencodeRuntime {
             startBinary();
             running = true;
             lastError.set("starting");
-            Log.i(TAG, "opencode runtime launched from " + libDir);
+            log("info", "opencode runtime launched from " + libDir);
         } catch (Exception e) {
             lastError.set(String.valueOf(e.getMessage()));
+            log("error", "cannot launch opencode: " + e.getMessage());
             Log.e(TAG, "cannot launch opencode", e);
         }
+    }
+
+    private void log(String level, String msg) {
+        String line = "[" + level + "] " + msg;
+        synchronized (logLines) {
+            logLines.add(line);
+            while (logLines.size() > 200) logLines.remove(0);
+        }
+        if ("error".equals(level)) Log.w(TAG, line);
+        else Log.i(TAG, line);
+    }
+
+    public String logs() {
+        JSONArray arr = new JSONArray();
+        synchronized (logLines) {
+            for (String line : logLines) arr.put(line);
+        }
+        return arr.toString();
     }
 
     public synchronized void stop() {
@@ -236,7 +260,7 @@ public class OpencodeRuntime {
         try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
             String line;
             while ((line = r.readLine()) != null) {
-                if (err) Log.w(TAG, line);
+                log(err ? "stderr" : "stdout", line);
             }
         } catch (Exception ignored) {
         }
@@ -350,7 +374,7 @@ public class OpencodeRuntime {
 
     /* ---------- OpenAI -> opencode ---------- */
 
-    public void chat(String model, JSONArray messages, DeltaSink sink) throws Exception {
+    public void chat(String model, JSONArray messages, String reasoningEffort, DeltaSink sink) throws Exception {
         if (!ready()) throw new Exception("opencode not ready: " + lastError.get());
 
         JSONObject session = new JSONObject(request("POST", "/session", "{\"title\":\"zilercode\"}"));
@@ -369,6 +393,9 @@ public class OpencodeRuntime {
         parts.put(part);
         payload.put("parts", parts);
         payload.put("agent", "build");
+        if (reasoningEffort != null && !reasoningEffort.trim().isEmpty()) {
+            payload.put("reasoningEffort", reasoningEffort.trim());
+        }
 
         ArrayBlockingQueue<Object[]> q = new ArrayBlockingQueue<>(2048);
         AtomicReference<Exception> eventError = new AtomicReference<>();
@@ -448,6 +475,10 @@ public class OpencodeRuntime {
                     JSONObject props = ev.optJSONObject("properties");
                     if (props == null || !sid.equals(props.optString("sessionID"))) continue;
                     String type = ev.optString("type");
+                    if (type.toLowerCase(Locale.ROOT).contains("compact")) {
+                        offer(q, "compact", "Контекст сжат, продолжаю без потери нити.");
+                        continue;
+                    }
                     if ("message.part.updated".equals(type)) {
                         JSONObject part = props.optJSONObject("part");
                         if (part == null) continue;

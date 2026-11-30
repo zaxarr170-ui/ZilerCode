@@ -1,4 +1,4 @@
-const CACHE = "zilercode-v15";
+const CACHE = "zilercode-v30";
 const ASSETS = [
   "./",
   "./index.html",

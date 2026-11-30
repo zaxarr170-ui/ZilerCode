@@ -192,6 +192,29 @@ public class ConsoleServer {
             return;
         }
 
+        if (p.equals("/console/status")) {
+            sendJson(out, 200, "{\"ok\":true,\"port\":" + port
+                    + ",\"opencode\":" + JSONObject.quote(opencode.status())
+                    + ",\"ready\":" + opencode.ready()
+                    + ",\"version\":\"1.0.0\"}");
+            return;
+        }
+
+        if (p.equals("/console/log")) {
+            sendJson(out, 200, "{\"lines\":" + opencode.logs() + "}");
+            return;
+        }
+
+        if (p.equals("/ext/models") && req.method.equals("POST")) {
+            proxyExternalModels(req, out);
+            return;
+        }
+
+        if (p.equals("/ext/chat/completions") && req.method.equals("POST")) {
+            proxyExternalChat(req, out);
+            return;
+        }
+
         if (p.startsWith("/fs/")) {
             handleFs(req, out, p);
             return;
@@ -213,27 +236,29 @@ public class ConsoleServer {
             return modelsCache;
         }
 
-        for (String base : new String[]{localBase(), ZEN_BASE}) {
-            try {
-                HttpURLConnection c = (HttpURLConnection) new URL(base + "/models").openConnection();
-                c.setRequestMethod("GET");
-                c.setConnectTimeout(8000);
-                c.setReadTimeout(15000);
-                c.setRequestProperty("User-Agent", "opencode/1.19.6");
-                c.setRequestProperty("Authorization", "Bearer public");
-                c.setRequestProperty("Accept", "application/json");
-                int code = c.getResponseCode();
-                if (code == 200) {
-                    String body = new String(readFully(c.getInputStream(), 1 << 20), StandardCharsets.UTF_8);
-                    modelsCache = body;
-                    modelsCacheAt = now;
-                    c.disconnect();
-                    return body;
-                }
+        // ВАЖНО: локальный opencode serve отдаёт HTML на /v1/models — это НЕ JSON.
+        // Раньше он попадал в ответ и клиент падал с "Unexpected token '<'".
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(ZEN_BASE + "/models").openConnection();
+            c.setRequestMethod("GET");
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(15000);
+            c.setRequestProperty("User-Agent", "opencode/1.19.6");
+            c.setRequestProperty("Authorization", "Bearer public");
+            c.setRequestProperty("Accept", "application/json");
+            int code = c.getResponseCode();
+            String type = c.getContentType();
+            if (code == 200 && type != null && type.toLowerCase(Locale.ROOT).contains("json")) {
+                String body = new String(readFully(c.getInputStream(), 1 << 20), StandardCharsets.UTF_8);
+                modelsCache = body;
+                modelsCacheAt = now;
                 c.disconnect();
-            } catch (Exception e) {
-                Log.w(TAG, "models from " + base + ": " + e.getMessage());
+                return body;
             }
+            Log.w(TAG, "models: code=" + code + " type=" + type);
+            c.disconnect();
+        } catch (Exception e) {
+            Log.w(TAG, "models from zen: " + e.getMessage());
         }
 
         return "{\"object\":\"list\",\"data\":["
@@ -258,8 +283,9 @@ public class ConsoleServer {
             JSONObject body = new JSONObject(new String(req.body, StandardCharsets.UTF_8));
             String model = body.optString("model", "big-pickle");
             JSONArray messages = body.optJSONArray("messages");
+            String effort = body.optString("reasoningEffort", "");
             if (messages == null) throw new Exception("messages missing");
-            opencode.chat(model, messages, (kind, delta) -> sendSse(out, kind, delta));
+            opencode.chat(model, messages, effort, (kind, delta) -> sendSse(out, kind, delta));
         } catch (Exception e) {
             Log.e(TAG, "opencode chat failed", e);
             sendSse(out, "error", String.valueOf(e.getMessage()));
@@ -274,6 +300,9 @@ public class ConsoleServer {
             JSONObject chunk = new JSONObject();
             chunk.put("id", "chatcmpl-" + System.currentTimeMillis());
             chunk.put("object", "chat.completion.chunk");
+            if (!"text".equals(kind) && !"reasoning".equals(kind) && !"done".equals(kind)) {
+                chunk.put("event", kind);
+            }
             JSONObject choice = new JSONObject();
             choice.put("index", 0);
             JSONObject d = new JSONObject();
@@ -371,6 +400,75 @@ public class ConsoleServer {
 
         String msg = last != null ? last.getMessage() : "no backend";
         sendJson(out, 502, "{\"error\":{\"message\":" + jsonEscape(String.valueOf(msg)) + "}}");
+    }
+
+    /* ---------- Внешние API-ключи (Gemini / OpenRouter) ---------- */
+
+    private static String providerBase(String provider) {
+        if ("gemini".equals(provider)) return "https://generativelanguage.googleapis.com/v1beta/openai";
+        if ("openrouter".equals(provider)) return "https://openrouter.ai/api/v1";
+        return "";
+    }
+
+    private void proxyExternalModels(Request req, OutputStream out) throws IOException {
+        try {
+            JSONObject b = new JSONObject(new String(req.body, StandardCharsets.UTF_8));
+            String base = providerBase(b.optString("provider"));
+            String key = b.optString("apiKey", "").trim();
+            if (base.isEmpty()) throw new Exception("Неизвестный провайдер");
+            if (key.isEmpty()) throw new Exception("API-ключ пустой");
+            HttpURLConnection c = (HttpURLConnection) new URL(base + "/models").openConnection();
+            c.setRequestMethod("GET");
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("Authorization", "Bearer " + key);
+            c.setRequestProperty("Accept", "application/json");
+            int code = c.getResponseCode();
+            byte[] data = readFully(code >= 400
+                    ? (c.getErrorStream() != null ? c.getErrorStream() : c.getInputStream())
+                    : c.getInputStream(), 4 << 20);
+            c.disconnect();
+            sendBytes(out, code == 200 ? 200 : 502, "application/json; charset=utf-8", data);
+        } catch (Exception e) {
+            sendJson(out, 400, "{\"error\":{\"message\":" + JSONObject.quote(String.valueOf(e.getMessage())) + "}}");
+        }
+    }
+
+    private void proxyExternalChat(Request req, OutputStream out) throws IOException {
+        try {
+            JSONObject b = new JSONObject(new String(req.body, StandardCharsets.UTF_8));
+            String base = providerBase(b.optString("provider"));
+            String key = b.optString("apiKey", "").trim();
+            if (base.isEmpty()) throw new Exception("Неизвестный провайдер");
+            if (key.isEmpty()) throw new Exception("API-ключ пустой");
+
+            JSONObject payload = new JSONObject();
+            payload.put("model", b.optString("model"));
+            payload.put("messages", b.optJSONArray("messages"));
+            payload.put("stream", false);
+            if (b.has("max_tokens")) payload.put("max_tokens", b.optInt("max_tokens"));
+
+            HttpURLConnection c = (HttpURLConnection) new URL(base + "/chat/completions").openConnection();
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(300000);
+            c.setRequestProperty("Content-Type", "application/json");
+            c.setRequestProperty("Accept", "application/json");
+            c.setRequestProperty("Authorization", "Bearer " + key);
+            try (java.io.OutputStream os = c.getOutputStream()) {
+                os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+                os.flush();
+            }
+            int code = c.getResponseCode();
+            byte[] data = readFully(code >= 400
+                    ? (c.getErrorStream() != null ? c.getErrorStream() : c.getInputStream())
+                    : c.getInputStream(), 8 << 20);
+            c.disconnect();
+            sendBytes(out, code == 200 ? 200 : 502, "application/json; charset=utf-8", data);
+        } catch (Exception e) {
+            sendJson(out, 400, "{\"error\":{\"message\":" + JSONObject.quote(String.valueOf(e.getMessage())) + "}}");
+        }
     }
 
     /* ---------- Файлы внутри выбранной папки ---------- */

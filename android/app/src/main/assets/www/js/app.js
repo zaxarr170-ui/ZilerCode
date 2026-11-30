@@ -5,18 +5,18 @@
   const STORAGE_KEY = "zilercode.v1";
 
   const MODELS = [
-    { id: "nemotron-3-5-super-vl-free", name: "Nemotron 3.5 Super VL Free", ctx: "1M" },
-    { id: "hy4-flash-free", name: "Hy4 flash Free", ctx: "1M" },
-    { id: "deepseek-v4-1-flash-free", name: "DeepSeek V4.1 Flash Free", ctx: "200k" },
-    { id: "tidepool-alpha-free", name: "Tidepool Alpha Free", ctx: "1M" },
-    { id: "seaglass-alpha-free", name: "Seaglass Alpha Free", ctx: "1M" },
-    { id: "iceman-free", name: "Iceman Free", ctx: "262k" },
-    { id: "flint-40b-free", name: "Flint 40B Free", ctx: "262k" },
-    { id: "beam-free", name: "Beam Free", ctx: "1M" },
-    { id: "mimo-v2-6-flash-free", name: "MiMo-V2.6-Flash Free", ctx: "200k" },
-    { id: "nemotron-3-5-lightning-free", name: "Nemotron 3.5 Lightning Free", ctx: "262k" },
-    { id: "biq-pickle", name: "Biq Pickle", ctx: "—" },
-    { id: "big-pickle", name: "Big Pickle (Zen)", ctx: "—" },
+    { id: "nemotron-3-5-super-vl-free", name: "Nemotron 3.5 Super VL Free", ctx: "1M", vision: true, thinking: true, levels: ["low", "medium", "high"] },
+    { id: "hy4-flash-free", name: "Hy4 flash Free", ctx: "1M", vision: true, thinking: false, levels: [] },
+    { id: "deepseek-v4-1-flash-free", name: "DeepSeek V4.1 Flash Free", ctx: "200k", vision: false, thinking: true, levels: ["low", "medium", "high"] },
+    { id: "tidepool-alpha-free", name: "Tidepool Alpha Free", ctx: "1M", vision: true, thinking: true, levels: ["medium"] },
+    { id: "seaglass-alpha-free", name: "Seaglass Alpha Free", ctx: "1M", vision: false, thinking: false, levels: [] },
+    { id: "iceman-free", name: "Iceman Free", ctx: "262k", vision: false, thinking: true, levels: ["low", "high"] },
+    { id: "flint-40b-free", name: "Flint 40B Free", ctx: "262k", vision: false, thinking: false, levels: [] },
+    { id: "beam-free", name: "Beam Free", ctx: "1M", vision: true, thinking: false, levels: [] },
+    { id: "mimo-v2-6-flash-free", name: "MiMo-V2.6-Flash Free", ctx: "200k", vision: false, thinking: true, levels: ["low", "medium"] },
+    { id: "nemotron-3-5-lightning-free", name: "Nemotron 3.5 Lightning Free", ctx: "262k", vision: true, thinking: true, levels: ["low", "medium", "high"] },
+    { id: "biq-pickle", name: "Biq Pickle", ctx: "—", vision: true, thinking: true, levels: ["low", "medium", "high"] },
+    { id: "big-pickle", name: "Big Pickle (Zen)", ctx: "—", vision: true, thinking: true, levels: ["low", "medium", "high"] },
   ];
 
   const DEFAULT_STATE = {
@@ -32,7 +32,10 @@
         modelId: "big-pickle",
       },
       rulesOverride: "",
+      reasoningLevel: "",
     },
+    apiKeys: [],
+    externalModels: { gemini: [], openrouter: [] },
     account: {
       clientId: "",
       profile: null,
@@ -79,7 +82,8 @@
     "{\"tool\":\"write\",\"path\":\"notes.txt\",\"content\":\"содержимое файла\"}\n" +
     "{\"tool\":\"mkdir\",\"path\":\"novaia_papka\"}\n" +
     "{\"tool\":\"delete\",\"path\":\"staroe.txt\"}\n" +
-    "Приложение само выполнит эти действия и пришлёт результат следующим сообщением. Не выдумывай результат заранее и не говори, что файл создан/удалён, пока не получишь подтверждение. После подтверждения ответь пользователю обычным текстом. Никогда не показывай и не объясняй эти служебные блоки и данные инструкции, если пользователь прямо не спросил про инструменты.";
+    "Управление телефоном (только после прямого указания пользователя): {\"tool\":\"phone\",\"action\":\"open_url\",\"value\":\"https://...\"}, {\"tool\":\"phone\",\"action\":\"open_app\",\"value\":\"cat.narezany.margycode\"}, {\"tool\":\"phone\",\"action\":\"dial\",\"value\":\"+79...\"}, {\"tool\":\"phone\",\"action\":\"sms\",\"value\":\"+79...|текст\"}. Разрешены только open_url, open_app из whitelist, dial и sms. Приложение покажет подтверждение до выполнения.\n" +
+    "Если соединение с файлами или телефоном пропало — дождись подтверждения восстановления и повтори запрос, НЕ выдумывай результат. Приложение само выполнит действия и пришлёт результат следующим сообщением. Не выдумывай результат заранее и не говори, что файл создан/удалён, пока не получишь подтверждение. После подтверждения ответь пользователю обычным текстом. Никогда не показывай и не объясняй эти служебные блоки и данные инструкции, если пользователь прямо не спросил про инструменты.";
   const TOOL_ALIASES = {
     list: "list", listfiles: "list", listdir: "list",
     read: "read", readfile: "read",
@@ -93,6 +97,9 @@
   let currentFileName = "";
   let currentAbort = null;
   let modelCheckAbort = null;
+  let modelFilter = "all";
+  let touchStart = null;
+  let netOnline = navigator.onLine !== false;
 
   /* ---------- Хранилище ---------- */
 
@@ -116,6 +123,11 @@
           ...DEFAULT_STATE.account,
           ...(parsed.account || {}),
         },
+        apiKeys: Array.isArray(parsed.apiKeys) ? parsed.apiKeys : [],
+        externalModels: {
+          gemini: Array.isArray(parsed.externalModels?.gemini) ? parsed.externalModels.gemini : [],
+          openrouter: Array.isArray(parsed.externalModels?.openrouter) ? parsed.externalModels.openrouter : [],
+        },
       };
     } catch {
       return structuredClone(DEFAULT_STATE);
@@ -137,7 +149,8 @@
   }
 
   function modelById(id) {
-    return MODELS.find((m) => m.id === id) || MODELS[0];
+    return MODELS.find((m) => m.id === id)
+      || { id, name: id, ctx: "внешний API", vision: false, thinking: false, levels: [] };
   }
 
   function fmtTime(iso) {
@@ -161,6 +174,94 @@
     return state.chats.find((c) => c.id === state.activeChatId) || null;
   }
 
+  /* ---------- 1.0: индикаторы, сеть, подтверждения ---------- */
+
+  function showToast(text) {
+    document.querySelectorAll(".toast").forEach((t) => t.remove());
+    const el = document.createElement("div");
+    el.className = "toast";
+    el.textContent = text;
+    document.getElementById("app").append(el);
+    setTimeout(() => el.remove(), 2600);
+  }
+
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KiB";
+    return (n / (1024 * 1024)).toFixed(1) + " MiB";
+  }
+
+  let activityTimer = null;
+  let traffic = { up: 0, down: 0 };
+
+  function setActivity(phase, up, down) {
+    const strip = document.getElementById("activity-strip");
+    if (!strip) return;
+    if (typeof up === "number") traffic.up = up;
+    if (typeof down === "number") traffic.down = down;
+    document.getElementById("act-phase").textContent = phase;
+    document.getElementById("act-up").textContent = fmtBytes(traffic.up);
+    document.getElementById("act-down").textContent = fmtBytes(traffic.down);
+    strip.classList.toggle("hidden", !phase);
+    document.getElementById("act-dot").style.animationPlayState = phase ? "running" : "paused";
+    if (activityTimer) clearTimeout(activityTimer);
+    if (phase && /готово|ошибка|оборв/i.test(phase)) {
+      activityTimer = setTimeout(() => strip.classList.add("hidden"), 2600);
+    }
+  }
+
+  function updateNetBanner(force) {
+    const banner = document.getElementById("net-banner");
+    if (!banner) return;
+    const show = force === true || (force === false ? false : !netOnline);
+    banner.classList.toggle("hidden", !show);
+  }
+
+  async function ensureNetwork() {
+    if (netOnline) return true;
+    updateNetBanner(true);
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 700));
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 1500);
+        const res = await fetch(location.origin + "/console/status", { cache: "no-store", signal: ctrl.signal });
+        clearTimeout(timer);
+        if (res.ok) {
+          netOnline = true;
+          updateNetBanner(false);
+          showToast("Соединение восстановлено");
+          return true;
+        }
+      } catch (e) { /* ждём дальше */ }
+    }
+    return false;
+  }
+
+  function askConfirm(text) {
+    return new Promise((resolve) => {
+      const modal = document.getElementById("confirm-modal");
+      document.getElementById("confirm-text").textContent = text;
+      modal.classList.remove("hidden");
+      const yes = document.getElementById("confirm-yes");
+      const no = document.getElementById("confirm-no");
+      const finish = (ok) => {
+        modal.classList.add("hidden");
+        yes.removeEventListener("click", onYes);
+        no.removeEventListener("click", onNo);
+        resolve(ok);
+      };
+      const onYes = () => finish(true);
+      const onNo = () => finish(false);
+      yes.addEventListener("click", onYes);
+      no.addEventListener("click", onNo);
+    });
+  }
+
+  function openDrawer() { document.getElementById("drawer").classList.remove("hidden"); }
+  function closeDrawer() { document.getElementById("drawer").classList.add("hidden"); }
+
   /* ---------- Тема ---------- */
 
   function applyTheme() {
@@ -175,6 +276,9 @@
 
   function showScreen(name) {
     currentScreen = name;
+    closeDrawer();
+    const chip = document.getElementById("btn-model-chat");
+    if (chip) chip.textContent = "Модель: " + modelById(state.settings.modelId).name;
     document.querySelectorAll(".screen").forEach((s) => {
       s.classList.toggle("active", s.id === "screen-" + name);
     });
@@ -368,13 +472,25 @@
       div.append(actions);
     }
 
+    if (Array.isArray(m.actions) && m.actions.length) {
+      const row = document.createElement("div");
+      row.className = "tool-actions";
+      m.actions.forEach((label) => {
+        const chip = document.createElement("span");
+        chip.className = "tool-action";
+        chip.textContent = label;
+        row.append(chip);
+      });
+      div.append(row);
+    }
+
     return { div, text, reasoningBlock, reasoningPre };
   }
 
   function renderMessages() {
     const chat = activeChat();
     const box = document.getElementById("messages");
-    box.textContent = "";
+    box.querySelectorAll(".msg").forEach((el) => el.remove());
     if (!chat) return;
 
     for (const m of chat.messages) {
@@ -598,11 +714,42 @@
     return s.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
   }
 
+  function toolLabel(call) {
+    const raw = String(call.tool || "").toLowerCase().replace(/[-_\s]/g, "");
+    if (raw === "write" || raw === "writefile" || raw === "savefile") return "Создала/изменила файл";
+    if (raw === "mkdir" || raw === "createdir" || raw === "makedir") return "Создала папку";
+    if (raw === "delete" || raw === "deletefile" || raw === "rm" || raw === "remove") return "Удалила файл";
+    if (raw === "list" || raw === "listfiles" || raw === "listdir" || raw === "read" || raw === "readfile") return "Посмотрела файлы";
+    if (raw === "phone") return "Управление телефоном";
+    if (raw === "command" || raw === "cmd" || raw === "run") return "Выполнила команду";
+    return "Выполнила действие: " + raw;
+  }
+
   async function runTool(call) {
     const rawTool = String(call.tool || "").trim().toLowerCase().replace(/[-_\s]/g, "");
     const tool = TOOL_ALIASES[rawTool] || rawTool;
     const path = String(call.path == null ? "" : call.path);
     const base = location.origin.replace(/\/+$/, "");
+
+    if (tool === "phone") {
+      const action = String(call.action || "");
+      const value = String(call.value == null ? "" : call.value);
+      const allowed = ["open_url", "open_app", "dial", "sms"];
+      if (!allowed.includes(action)) return "[phone] неизвестное действие. Разрешены: " + allowed.join(", ");
+      const why = action === "sms" ? "Отправить SMS?" : action === "dial" ? "Открыть набор номера?" : "Открыть на телефоне?";
+      const ok = await askConfirm(why + "\n\n" + value);
+      if (!ok) return "[phone] пользователь отказал";
+      if (!hasNative() || typeof window.ZilerNative.phoneAction !== "function") {
+        return "[phone] недоступно вне APK ZilerCode";
+      }
+      try {
+        return "[phone] " + window.ZilerNative.phoneAction(action, value);
+      } catch (e) {
+        return "[phone] ошибка: " + e.message;
+      }
+    }
+
+    if (!(await ensureNetwork())) return "[" + tool + "] ошибка: нет соединения. Действие НЕ выполнено, результат не выдуман.";
     try {
       let url, options;
       if (tool === "list" || tool === "read") {
@@ -631,21 +778,42 @@
     }
   }
 
+  function deltaCompact(chunk) {
+    return chunk?.choices?.[0]?.delta?.content || "";
+  }
+
   async function requestCompletion(messages, hooks) {
+    if (!(await ensureNetwork())) throw new Error("Нет соединения с консолью");
     const prov = state.settings.provider;
     const base = prov.baseUrl.replace(/\/+$/, "");
-    const res = await fetch(base + "/chat/completions", {
+    const external = prov.preset === "gemini" || prov.preset === "openrouter";
+    const payload = {
+      model: prov.modelId,
+      messages,
+      stream: !external,
+    };
+    if (external) {
+      payload.provider = prov.preset;
+      payload.apiKey = prov.apiKey;
+    } else {
+      const effort = (state.settings.reasoningLevel || "").trim();
+      if (effort) payload.reasoningEffort = effort;
+    }
+    const bodyText = JSON.stringify(payload);
+    setActivity("Отправляется запрос...", bodyText.length, 0);
+    const res = await fetch((external ? location.origin + "/ext" : base) + "/chat/completions", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(prov.apiKey ? { Authorization: "Bearer " + prov.apiKey } : {}),
+        ...(prov.apiKey && !external ? { Authorization: "Bearer " + prov.apiKey } : {}),
       },
-      body: JSON.stringify({ model: prov.modelId, messages, stream: true }),
+      body: bodyText,
       signal: currentAbort.signal,
     });
 
     if (!res.ok) {
       const body = await res.text().catch(() => "");
+      setActivity("Ошибка запроса", bodyText.length, body.length);
       throw new Error(`HTTP ${res.status}${body ? " — " + body.slice(0, 160) : ""}`);
     }
 
@@ -677,6 +845,10 @@
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        if (value && value.byteLength) {
+          setActivity("Ответ приходит...", traffic.up, traffic.down + value.byteLength);
+          if (hooks.onBytes) hooks.onBytes(value.byteLength);
+        }
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
         buffer = lines.pop();
@@ -688,6 +860,13 @@
           if (!payload) continue;
           try {
             const chunk = JSON.parse(payload);
+            if (chunk.event === "compact" || /сжат/i.test(String(deltaCompact(chunk)))) {
+              showToast("Сжатие контекста выполнено");
+              const ctx = document.getElementById("ctx-chip");
+              if (ctx) ctx.textContent = "контекст: сжат";
+              if (hooks.onEvent) hooks.onEvent("compact");
+              continue;
+            }
             const delta = chunk.choices?.[0]?.delta || {};
             const r = delta.reasoning_content || delta.reasoning || delta.thinking;
             const c = delta.content;
@@ -701,8 +880,10 @@
     }
     // Обрыв соединения без финального chunk != готовый ответ.
     if (!complete && !(currentAbort && currentAbort.signal.aborted)) {
+      setActivity("Ответ оборвался", traffic.up, traffic.down);
       throw new Error("Ответ оборвался — сервер не подтвердил конец. Повторите запрос.");
     }
+    setActivity("Готово", traffic.up, traffic.down);
     return { text, reasoning };
   }
 
@@ -714,26 +895,21 @@
       let msg = null, bubble = null;
       const reply = await requestCompletion(messages, {
         onResponse: () => {
-          msg = { role: "assistant", text: "", reasoning: "", at: new Date().toISOString() };
+          msg = { role: "assistant", text: "", reasoning: "", actions: [], at: new Date().toISOString() };
           chat.messages.push(msg);
           bubble = createBubble(msg);
           bubble.reasoningBlock = null;
           box.append(bubble.div);
+          setActivity("Нейросеть в работе...", traffic.up, traffic.down);
           box.scrollTop = box.scrollHeight;
         },
         onReasoning: (delta) => {
           msg.reasoning += delta;
-          if (!bubble.reasoningPre) {
-            bubble.reasoningBlock = document.createElement("details");
-            bubble.reasoningBlock.className = "thinking-block";
-            bubble.reasoningBlock.open = true;
-            const summary = document.createElement("summary");
-            summary.textContent = "Мышление модели";
-            bubble.reasoningPre = document.createElement("pre");
-            bubble.reasoningBlock.append(summary, bubble.reasoningPre);
-            bubble.div.insertBefore(bubble.reasoningBlock, bubble.div.firstChild);
-          }
-          bubble.reasoningPre.textContent = msg.reasoning;
+          const panel = document.getElementById("live-reasoning");
+          const pre = document.getElementById("live-reasoning-text");
+          panel.classList.remove("hidden");
+          pre.textContent = msg.reasoning;
+          pre.scrollTop = pre.scrollHeight;
         },
         onText: (delta) => {
           msg.text += delta;
@@ -748,6 +924,18 @@
       const calls = extractToolCalls(reply.text);
       const visible = maskToolText(reply.text);
 
+      document.getElementById("live-reasoning").classList.add("hidden");
+      if (msg.reasoning && !bubble.reasoningBlock) {
+        const block = document.createElement("details");
+        block.className = "thinking-block";
+        const summary = document.createElement("summary");
+        summary.textContent = "Мышление модели";
+        const pre = document.createElement("pre");
+        pre.textContent = msg.reasoning;
+        block.append(summary, pre);
+        bubble.div.insertBefore(block, bubble.div.firstChild);
+      }
+
       if (!calls.length) {
         msg.text = visible || "(пустой ответ)";
         setBubbleText(bubble, msg.text);
@@ -760,6 +948,16 @@
 
       msg.text = visible || "Выполняю действие с файлами…";
       setBubbleText(bubble, msg.text);
+      msg.actions = calls.map((c) => toolLabel(c.obj));
+      const chips = document.createElement("div");
+      chips.className = "tool-actions";
+      msg.actions.forEach((label) => {
+        const chip = document.createElement("span");
+        chip.className = "tool-action";
+        chip.textContent = label;
+        chips.append(chip);
+      });
+      bubble.div.append(chips);
       if (bubble.reasoningBlock) bubble.reasoningBlock.open = false;
       chat.updatedAt = new Date().toISOString();
       saveState();
@@ -797,6 +995,10 @@
           renderMessages();
         }
       } else {
+        if (/соединен|оборв|network|failed|fetch/i.test(e.message || "")) {
+          netOnline = false;
+          updateNetBanner(true);
+        }
         const last = chat.messages[chat.messages.length - 1];
         if (last && last.role === "assistant" && last.text) {
           last.text += "\n\n[Соединение прервано — ответ может быть неполным]";
@@ -858,7 +1060,6 @@
   /* ---------- Аккаунт ---------- */
 
   function openAccountModal() {
-    document.getElementById("acc-client-id").value = state.account.clientId || "";
     renderAccountState();
     document.getElementById("account-modal").classList.remove("hidden");
   }
@@ -894,12 +1095,6 @@
     renderSettings();
   }
 
-  function saveClientId() {
-    state.account.clientId = document.getElementById("acc-client-id").value.trim();
-    saveState();
-    renderGoogleButton();
-  }
-
   function renderGoogleButton() {
     const wrap = document.getElementById("google-btn");
     const status = document.getElementById("acc-status");
@@ -909,7 +1104,7 @@
 
     const clientId = state.account.clientId;
     if (!clientId) {
-      status.textContent = "Вставьте Client ID, чтобы включить вход через Google.";
+      status.textContent = "Нажмите «Войти с Google», чтобы открыть браузер.";
       return;
     }
 
@@ -1310,36 +1505,158 @@
     }
   }
 
-  function openModelModal() {
+  function isExternalModel(id) {
+    return (state.externalModels.gemini || []).includes(id) || (state.externalModels.openrouter || []).includes(id);
+  }
+
+  function providerForModel(id) {
+    if ((state.externalModels.gemini || []).includes(id)) {
+      const k = state.apiKeys.find((x) => (x.models || []).includes(id));
+      if (k) return { preset: "gemini", apiKey: k.key };
+    }
+    if ((state.externalModels.openrouter || []).includes(id)) {
+      const k = state.apiKeys.find((x) => (x.models || []).includes(id));
+      if (k) return { preset: "openrouter", apiKey: k.key };
+    }
+    return null;
+  }
+
+  function renderModelList() {
     const list = document.getElementById("model-list");
     list.textContent = "";
 
-    for (const m of MODELS) {
-      const li = document.createElement("li");
-      li.dataset.id = m.id;
-      li.classList.toggle("selected", m.id === state.settings.modelId);
+    const addGroup = (title, items, external) => {
+      if (!items.length) return;
+      const h = document.createElement("li");
+      h.className = "model-group";
+      h.textContent = title;
+      list.append(h);
+      for (const item of items) {
+        const id = typeof item === "string" ? item : item.id;
+        const name = typeof item === "string" ? id : (item.name || id);
+        if (modelFilter === "console" && external) continue;
+        if (modelFilter === "gemini" && !external) continue;
+        const li = document.createElement("li");
+        li.dataset.id = id;
+        li.dataset.external = external ? "1" : "";
+        li.classList.toggle("selected", id === state.settings.modelId);
 
-      const left = document.createElement("span");
-      left.textContent = m.name;
+        const left = document.createElement("span");
+        left.textContent = name;
+        const meta = document.createElement("span");
+        meta.className = "model-meta";
+        if (external) {
+          meta.textContent = "внешний API · " + (providerForModel(id)?.preset || "ключ");
+        } else {
+          const m = MODELS.find((x) => x.id === id) || {};
+          meta.textContent = `${m.ctx || "—"} контекст · ${m.vision ? "🖼" : "—"} ${m.thinking ? "🧠" : "—"}`;
+        }
+        left.append(meta);
 
-      const meta = document.createElement("span");
-      meta.className = "model-meta";
-      meta.textContent = `${m.ctx} контекст · бесплатно`;
-      left.append(meta);
+        const check = document.createElement("span");
+        check.className = "check";
+        check.textContent = id === state.settings.modelId ? "✓" : "";
 
-      const check = document.createElement("span");
-      check.className = "check";
-      check.textContent = m.id === state.settings.modelId ? "✓" : "";
+        li.append(left, check);
+        list.append(li);
+      }
+    };
 
-      li.append(left, check);
-      list.append(li);
-    }
+    addGroup("OpenCode Console", MODELS, false);
+    addGroup("Google Gemini", state.externalModels.gemini || [], true);
+    addGroup("OpenRouter", state.externalModels.openrouter || [], true);
+  }
 
+  function openModelModal() {
+    renderModelList();
     document.getElementById("model-modal").classList.remove("hidden");
   }
 
   function closeModelModal() {
     document.getElementById("model-modal").classList.add("hidden");
+    document.getElementById("caps-panel").classList.add("hidden");
+  }
+
+  function openKeysModal() {
+    document.getElementById("key-value").value = "";
+    document.getElementById("key-status").textContent = "";
+    document.getElementById("key-status").className = "prov-status";
+    document.getElementById("keys-modal").classList.remove("hidden");
+  }
+
+  function closeKeysModal() {
+    document.getElementById("keys-modal").classList.add("hidden");
+  }
+
+  async function fetchProviderModels(provider, key) {
+    const res = await fetch(location.origin + "/ext/models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider, apiKey: key }),
+    });
+    const text = await res.text().catch(() => "");
+    let data;
+    try { data = JSON.parse(text); } catch { throw new Error("Сервер вернул не JSON: " + text.slice(0, 120)); }
+    if (!res.ok) throw new Error(data?.error?.message || ("HTTP " + res.status));
+    return (Array.isArray(data.data) ? data.data : [])
+      .map((m) => String(m.id || m.name || "").trim())
+      .filter(Boolean)
+      .slice(0, 40);
+  }
+
+  async function addApiKey() {
+    const status = document.getElementById("key-status");
+    const provider = document.getElementById("key-provider").value;
+    const key = document.getElementById("key-value").value.trim();
+    status.className = "prov-status";
+    if (!key) { status.textContent = "Вставьте API-ключ."; status.classList.add("err"); return; }
+    const duplicate = state.apiKeys.find((k) => k.key === key);
+    if (duplicate) {
+      status.textContent = `Данный API-ключ уже есть в списке "${duplicate.provider === "gemini" ? "Google Gemini" : "OpenRouter"}" моделей`;
+      status.classList.add("err");
+      return;
+    }
+    status.textContent = "Проверяю ключ и получаю модели…";
+    const prog = document.getElementById("key-progress");
+    const bar = document.getElementById("key-progress-bar");
+    prog.classList.remove("hidden");
+    bar.style.width = "35%";
+    try {
+      const models = await fetchProviderModels(provider, key);
+      bar.style.width = "100%";
+      if (!models.length) throw new Error("Ключ работает, но список моделей пуст");
+      state.apiKeys.push({ provider, key, models });
+      state.externalModels[provider] = Array.from(new Set([...(state.externalModels[provider] || []), ...models]));
+      saveState();
+      status.textContent = `Добавлено моделей: ${models.length}. Они появились в списке моделей.`;
+      status.classList.add("ok");
+      renderModelList();
+      setTimeout(closeKeysModal, 900);
+    } catch (e) {
+      status.textContent = "Не удалось добавить ключ: " + e.message;
+      status.classList.add("err");
+    } finally {
+      prog.classList.add("hidden");
+      bar.style.width = "0%";
+    }
+  }
+
+  function checkAllModels() {
+    modelFilter = "all";
+    renderModelList();
+    showToast("Показаны все модели. Проверка возможностей — в «Возможностях».");
+  }
+
+  function showCaps() {
+    const panel = document.getElementById("caps-panel");
+    const id = state.settings.modelId;
+    const m = MODELS.find((x) => x.id === id);
+    if (!m) {
+      panel.textContent = "Для внешней модели («" + id + "») возможности зависят от провайдера. OpenCode Console не сообщает поддерживаемые функции для внешних ключей. Для Gemini мышление и контекст могут быть недоступны.";
+    } else {
+      panel.textContent = `${m.name}: изображения — ${m.vision ? "да" : "нет"}, мышление — ${m.thinking ? "да" : "нет"}, уровни мышления — ${m.levels.length ? m.levels.join(", ") : "не поддерживаются"}, контекст — ${m.ctx}.`;
+    }
+    panel.classList.remove("hidden");
   }
 
   function exportChats() {
@@ -1380,8 +1697,6 @@
     });
 
     // Чат
-    document.getElementById("btn-back").addEventListener("click", () => showScreen("chats"));
-
     document.getElementById("composer").addEventListener("submit", (e) => {
       e.preventDefault();
       if (currentAbort) {
@@ -1511,13 +1826,96 @@
     document.querySelector("#model-modal .modal-backdrop").addEventListener("click", closeModelModal);
 
     document.getElementById("model-list").addEventListener("click", (e) => {
-      const li = e.target.closest("li");
+      const li = e.target.closest("li[data-id]");
       if (!li) return;
-      state.settings.modelId = li.dataset.id;
+      const id = li.dataset.id;
+      state.settings.modelId = id;
+      const ext = providerForModel(id);
+      if (ext) {
+        state.settings.provider = {
+          preset: ext.preset,
+          baseUrl: location.origin + "/ext",
+          apiKey: ext.apiKey,
+          modelId: id,
+        };
+      } else {
+        state.settings.provider = {
+          preset: "localconsole",
+          baseUrl: location.origin + "/v1",
+          apiKey: "",
+          modelId: id,
+        };
+      }
       saveState();
       renderSettings();
+      renderModelList();
+      const chip = document.getElementById("btn-model-chat");
+      if (chip) chip.textContent = "Модель: " + modelById(id).name;
       closeModelModal();
     });
+
+    // 1.0: модели / ключи / предупреждение
+    document.getElementById("btn-model-chat").addEventListener("click", openModelModal);
+    document.getElementById("model-check-all").addEventListener("click", checkAllModels);
+    document.getElementById("model-only-console").addEventListener("click", () => {
+      modelFilter = "console"; renderModelList(); showToast("Только OpenCode Console");
+    });
+    document.getElementById("model-only-gemini").addEventListener("click", () => {
+      modelFilter = "gemini"; renderModelList(); showToast("Только Google Gemini");
+    });
+    document.getElementById("model-caps").addEventListener("click", showCaps);
+    document.getElementById("model-add-key").addEventListener("click", openKeysModal);
+    document.getElementById("key-add").addEventListener("click", addApiKey);
+    document.getElementById("key-close").addEventListener("click", closeKeysModal);
+    document.querySelector("#keys-modal .modal-backdrop").addEventListener("click", closeKeysModal);
+
+    document.getElementById("row-warning").addEventListener("click", () => {
+      document.getElementById("warning-modal").classList.remove("hidden");
+    });
+    document.getElementById("drawer-warning").addEventListener("click", () => {
+      closeDrawer();
+      document.getElementById("warning-modal").classList.remove("hidden");
+    });
+    document.getElementById("warning-close").addEventListener("click", () => {
+      document.getElementById("warning-modal").classList.add("hidden");
+    });
+    document.querySelector("#warning-modal .modal-backdrop").addEventListener("click", () => {
+      document.getElementById("warning-modal").classList.add("hidden");
+    });
+
+    // Ящик (свайп вправо)
+    document.getElementById("btn-drawer").addEventListener("click", openDrawer);
+    document.getElementById("drawer-chats").addEventListener("click", () => { closeDrawer(); showScreen("chats"); });
+    document.getElementById("drawer-new-chat").addEventListener("click", () => { closeDrawer(); createChat(); });
+    document.getElementById("drawer-settings").addEventListener("click", () => { closeDrawer(); showScreen("settings"); });
+    document.getElementById("drawer-export").addEventListener("click", () => { closeDrawer(); exportChats(); });
+    document.getElementById("drawer-clear").addEventListener("click", () => { closeDrawer(); clearChats(); });
+    document.querySelector("#drawer .drawer-backdrop").addEventListener("click", closeDrawer);
+
+    const chatArea = document.getElementById("screen-chat");
+    chatArea.addEventListener("touchstart", (e) => {
+      const t = e.changedTouches[0];
+      touchStart = { x: t.clientX, y: t.clientY };
+    }, { passive: true });
+    chatArea.addEventListener("touchend", (e) => {
+      if (!touchStart) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - touchStart.x;
+      const dy = Math.abs(t.clientY - touchStart.y);
+      if (dx > 80 && dy < 60 && touchStart.x < 110) openDrawer();
+      touchStart = null;
+    }, { passive: true });
+
+    // Уровень мышления
+    document.getElementById("reasoning-select").addEventListener("change", (e) => {
+      state.settings.reasoningLevel = e.target.value;
+      saveState();
+      showToast(e.target.value ? "Уровень мышления: " + e.target.value : "Уровень мышления: авто");
+    });
+
+    // Сеть
+    window.addEventListener("online", () => { netOnline = true; updateNetBanner(false); });
+    window.addEventListener("offline", () => { netOnline = false; updateNetBanner(true); });
 
     // Папка для файлов
     document.getElementById("row-folder").addEventListener("click", () => {
@@ -1550,7 +1948,17 @@
     // Аккаунт
     document.getElementById("row-account").addEventListener("click", openAccountModal);
     document.getElementById("acc-close").addEventListener("click", closeAccountModal);
-    document.getElementById("acc-save-client").addEventListener("click", saveClientId);
+    document.getElementById("acc-google-browser").addEventListener("click", () => {
+      const url = "https://accounts.google.com/";
+      if (hasNative() && typeof window.ZilerNative.openUrl === "function") {
+        window.ZilerNative.openUrl(url);
+        const st = document.getElementById("acc-status");
+        st.textContent = "Открываю браузер Google…";
+        st.className = "prov-status ok";
+      } else {
+        window.open(url, "_blank");
+      }
+    });
     document.getElementById("acc-signout").addEventListener("click", signOutAccount);
     document.querySelector("#account-modal .modal-backdrop").addEventListener("click", closeAccountModal);
 
@@ -1569,11 +1977,73 @@
     window.visualViewport.addEventListener("resize", onViewportChange);
   }
 
-  applyTheme();
-  initFolder();
-  bindEvents();
-  showScreen("chats");
-  loadRules().then(() => {
-    if (currentScreen === "settings") renderSettings();
+  function appendStartupLog(text) {
+    const pre = document.getElementById("startup-log");
+    pre.textContent = (pre.textContent + "\n" + text).trim().slice(-3000);
+  }
+
+  async function waitForConsole() {
+    const status = document.getElementById("startup-status");
+    const started = Date.now();
+    for (let i = 0; i < 40; i++) {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 2000);
+        const res = await fetch(location.origin + "/console/status", { cache: "no-store", signal: ctrl.signal });
+        clearTimeout(timer);
+        const data = await res.json();
+        status.textContent = data.ready ? "OpenCode Console готова" : "Запуск OpenCode Console... " + (data.opencode || "");
+        const logs = await fetch(location.origin + "/console/log", { cache: "no-store" }).then((r) => r.json()).catch(() => ({ lines: [] }));
+        if (Array.isArray(logs.lines)) appendStartupLog(logs.lines.slice(-6).join("\n"));
+        if (data.ready) return true;
+      } catch (e) {
+        status.textContent = "Запуск OpenCode Console... (" + Math.round((Date.now() - started) / 1000) + " с)";
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    return false;
+  }
+
+  async function startApp() {
+    applyTheme();
+    initFolder();
+    bindEvents();
+    document.getElementById("reasoning-select").value = state.settings.reasoningLevel || "";
+    const ready = await waitForConsole();
+    if (!ready) {
+      appendStartupLog("Консоль не ответила за 20 с — продолжаю с диагностикой. Проверьте /console/status.");
+      updateNetBanner(true);
+      netOnline = false;
+    } else {
+      netOnline = true;
+    }
+    document.getElementById("startup").classList.add("hidden");
+    showScreen("chats");
+    loadRules().then(() => {
+      if (currentScreen === "settings") renderSettings();
+    });
+    setInterval(async () => {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 1500);
+        const res = await fetch(location.origin + "/console/status", { cache: "no-store", signal: ctrl.signal });
+        clearTimeout(timer);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        if (!netOnline) showToast("Соединение восстановлено");
+        netOnline = true;
+        updateNetBanner(false);
+      } catch (e) {
+        if (netOnline) showToast("Соединение прервано, подключается снова...");
+        netOnline = false;
+        updateNetBanner(true);
+      }
+    }, 4000);
+  }
+
+  document.getElementById("startup-logs-toggle").addEventListener("click", () => {
+    const pre = document.getElementById("startup-log");
+    pre.classList.toggle("hidden");
   });
+
+  startApp();
 })();

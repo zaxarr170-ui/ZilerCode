@@ -10,6 +10,9 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.ValueCallback;
+import org.json.JSONObject;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
@@ -122,6 +125,65 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public String getFolder() {
             return folderUri;
+        }
+
+        @JavascriptInterface
+        public void openUrl(String url) {
+            runOnUiThread(() -> {
+                try {
+                    if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return;
+                    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        /** Ограниченное управление телефоном: только whitelist и только после подтверждения в UI. */
+        @JavascriptInterface
+        public String phoneAction(String action, String value) {
+            final String[] result = {"ok"};
+            CountDownLatch done = new CountDownLatch(1);
+            runOnUiThread(() -> {
+                try {
+                    Intent i = null;
+                    if ("open_url".equals(action)) {
+                        if (value == null || !(value.startsWith("http://") || value.startsWith("https://"))) {
+                            throw new Exception("только http/https");
+                        }
+                        i = new Intent(Intent.ACTION_VIEW, Uri.parse(value));
+                    } else if ("open_app".equals(action)) {
+                        String[] allowed = {"cat.narezany.margycode", "com.zilercode.app",
+                                "com.google.android.youtube", "com.android.chrome",
+                                "com.google.android.gm", "com.whatsapp", "com.instagram.android"};
+                        boolean ok = false;
+                        for (String p : allowed) if (p.equals(value)) ok = true;
+                        if (!ok) throw new Exception("приложение не в whitelist");
+                        i = getPackageManager().getLaunchIntentForPackage(value);
+                        if (i == null) throw new Exception("приложение не установлено");
+                    } else if ("dial".equals(action)) {
+                        if (value == null || !value.matches("[+0-9()\\- ]{3,20}")) throw new Exception("некорректный номер");
+                        i = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + value));
+                    } else if ("sms".equals(action)) {
+                        if (value == null || value.indexOf('|') < 0) throw new Exception("нужен формат: номер|текст");
+                        String[] parts = value.split("\\|", 2);
+                        if (!parts[0].matches("[+0-9()\\- ]{3,20}")) throw new Exception("некорректный номер");
+                        i = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + parts[0]));
+                        i.putExtra("sms_body", parts[1]);
+                    } else {
+                        throw new Exception("неизвестное действие");
+                    }
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                } catch (Exception e) {
+                    result[0] = "ошибка: " + e.getMessage();
+                } finally {
+                    done.countDown();
+                }
+            });
+            try { done.await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+            return result[0];
         }
     }
 

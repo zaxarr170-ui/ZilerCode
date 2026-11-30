@@ -15,6 +15,17 @@
 <body>
   <div id="app">
 
+    <!-- ===== Экран запуска ===== -->
+    <div id="startup" class="startup">
+      <div class="startup-logo">Z</div>
+      <h1>Запуск OpenCode Console...</h1>
+      <div id="startup-status" class="startup-status">Поднимаю встроенный сервер…</div>
+      <pre id="startup-log" class="startup-log"></pre>
+      <button id="startup-logs-toggle" class="small-btn" type="button">Показать логи</button>
+    </div>
+
+    <div id="net-banner" class="net-banner hidden">Соединение прервано, подключается снова...</div>
+
     <!-- ===== Экран: Чаты ===== -->
     <main id="screen-chats" class="screen active">
       <header class="topbar">
@@ -41,12 +52,27 @@
     <!-- ===== Экран: Чат ===== -->
     <main id="screen-chat" class="screen">
       <header class="topbar chat-topbar">
-        <button id="btn-back" class="icon-btn" title="Назад" aria-label="Назад">←</button>
-        <h1 id="chat-title">Чат</h1>
+        <button id="btn-drawer" class="icon-btn" title="Чаты и меню" aria-label="Чаты и меню">☰</button>
+        <div class="chat-headings">
+          <h1 id="chat-title">Чат</h1>
+          <button id="btn-model-chat" class="model-chip" type="button">Модель: загрузка…</button>
+        </div>
         <button id="btn-chat-menu" class="icon-btn" title="Меню" aria-label="Меню">⋯</button>
       </header>
 
-      <div id="messages" class="messages"></div>
+      <div id="messages" class="messages">
+        <div id="live-reasoning" class="live-reasoning hidden">
+          <div class="live-reasoning-title">Мышление модели · сейчас</div>
+          <pre id="live-reasoning-text"></pre>
+        </div>
+      </div>
+
+      <div id="activity-strip" class="activity-strip hidden">
+        <span id="act-dot" class="act-dot"></span>
+        <span id="act-phase">Готово</span>
+        <span class="act-traffic">↑ <span id="act-up">0 B</span> ↓ <span id="act-down">0 B</span></span>
+        <span id="ctx-chip" class="ctx-chip">контекст: —</span>
+      </div>
 
       <div id="attach-preview" class="attach-preview hidden"></div>
       <form id="composer" class="composer">
@@ -54,7 +80,15 @@
         <label for="img-input" id="btn-attach" class="icon-btn attach-btn" title="Прикрепить изображение" aria-label="Прикрепить изображение">
           <svg viewBox="0 0 24 24"><path d="M21 15V8a2 2 0 0 0-2-2h-3l-2-2h-4L8 6H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2Z"/><circle cx="12" cy="13" r="3"/></svg>
         </label>
-        <textarea id="msg-input" rows="1" placeholder="Сообщение…" autocomplete="off"></textarea>
+        <div class="composer-input-wrap">
+          <textarea id="msg-input" rows="1" placeholder="Сообщение…" autocomplete="off"></textarea>
+          <select id="reasoning-select" class="reasoning-select" title="Уровень мышления (если поддерживается моделью)" aria-label="Уровень мышления">
+            <option value="">🧠 авто</option>
+            <option value="low">🧠 низкий</option>
+            <option value="medium">🧠 средний</option>
+            <option value="high">🧠 высокий</option>
+          </select>
+        </div>
         <button type="submit" id="send-btn" class="send-btn" title="Отправить" aria-label="Отправить">
           <svg viewBox="0 0 24 24"><path d="M4 12 20 4l-4 16-4-7-8-1Z"/></svg>
         </button>
@@ -65,7 +99,7 @@
     <main id="screen-settings" class="screen">
       <header class="topbar"><h1>Настройки</h1></header>
 
-      <section class="settings-group">
+      <section class="settings-group hidden">
         <h2>Подключение</h2>
         <button id="row-provider" class="settings-row">
           <span>
@@ -77,7 +111,7 @@
         <p class="hint">OpenRouter, Ollama на ПК или любой OpenAI-совместимый сервер.</p>
       </section>
 
-      <section class="settings-group">
+      <section class="settings-group hidden">
         <h2>Модель</h2>
         <button id="row-model" class="settings-row">
           <span>
@@ -111,6 +145,17 @@
           <span class="row-arrow">›</span>
         </button>
         <p class="hint">Модель сможет читать и менять файлы только внутри этой папки. Доступ вне песочницы запрещён.</p>
+      </section>
+
+      <section class="settings-group">
+        <h2>Предупреждение!</h2>
+        <button id="row-warning" class="settings-row danger">
+          <span>
+            <span class="row-title">Предупреждение!</span>
+            <span class="row-sub">Про модели не OpenCode Console</span>
+          </span>
+          <span class="row-arrow">›</span>
+        </button>
       </section>
 
       <section class="settings-group">
@@ -162,10 +207,10 @@
         <div class="settings-row static">
           <span>
             <span class="row-title">ZilerCode</span>
-            <span class="row-sub">Версия 0.8.8 · без Termux</span>
+            <span class="row-sub">Версия 1.0.0 · без Termux</span>
           </span>
         </div>
-        <p class="hint">Личный проект. Не для публикации.</p>
+        <p class="hint">Публичный релиз. Все данные остаются на телефоне.</p>
       </section>
     </main>
 
@@ -192,15 +237,26 @@
         <svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z"/></svg>
         <span>Чаты</span>
       </button>
-      <button data-tab="files">
-        <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></svg>
-        <span>Файлы</span>
-      </button>
       <button data-tab="settings">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.4 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7 7 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.4-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.2-.8.2-1.2Z"/></svg>
         <span>Настройки</span>
       </button>
     </nav>
+
+    <!-- ===== Боковое меню (свайп вправо) ===== -->
+    <div id="drawer" class="drawer hidden">
+      <div class="drawer-backdrop"></div>
+      <aside class="drawer-panel">
+        <div class="drawer-head">ZilerCode</div>
+        <button id="drawer-chats" class="drawer-item">Чаты</button>
+        <button id="drawer-new-chat" class="drawer-item">Новый чат</button>
+        <button id="drawer-settings" class="drawer-item">Настройки</button>
+        <button id="drawer-warning" class="drawer-item">Предупреждение!</button>
+        <button id="drawer-export" class="drawer-item">Экспорт чатов</button>
+        <button id="drawer-clear" class="drawer-item danger">Очистить чаты</button>
+        <div class="drawer-hint">Свайп вправо открывает чаты, как в DeepSeek и MargyCode</div>
+      </aside>
+    </div>
 
     <!-- ===== Просмотр изображения ===== -->
     <div id="image-viewer" class="image-viewer hidden">
@@ -214,9 +270,17 @@
       <div class="modal-backdrop"></div>
       <div class="modal-sheet">
         <div class="modal-handle"></div>
-        <h2>Выбор модели</h2>
-        <p class="muted small">Список бесплатных моделей OpenCode. Сохраняется только выбор.</p>
+        <h2>Модели</h2>
+        <p class="muted small">OpenCode Console всегда включён. Сверху — быстрые фильтры, внизу — добавление API-ключа.</p>
+        <div class="model-toolbar">
+          <button id="model-check-all" class="small-btn" type="button">Проверить все</button>
+          <button id="model-only-console" class="small-btn" type="button">Только OpenCode Console</button>
+          <button id="model-only-gemini" class="small-btn" type="button">Только Google Gemini</button>
+          <button id="model-caps" class="small-btn" type="button">Возможности</button>
+        </div>
+        <div id="caps-panel" class="caps-panel hidden"></div>
         <ul id="model-list" class="model-list"></ul>
+        <button id="model-add-key" class="modal-close primary">Добавить API-ключ</button>
         <button id="model-close" class="modal-close">Закрыть</button>
       </div>
     </div>
@@ -245,17 +309,13 @@
       <div class="modal-sheet">
         <div class="modal-handle"></div>
         <h2>Аккаунт</h2>
-        <p class="muted small">Вход через Google даёт профиль и будущую синхронизацию чатов. Модели подключаются отдельно, в «Провайдер и API-ключ».</p>
+        <p class="muted small">Кнопка открывает браузер Google. Синхронизация чатов появится после серверной части; сейчас чаты хранятся локально.</p>
 
         <div id="account-signed-out">
-          <label class="field">
-            <span>Google Client ID</span>
-            <input id="acc-client-id" type="text" placeholder="…apps.googleusercontent.com" autocomplete="off">
-          </label>
-          <button id="acc-save-client" class="modal-close">Сохранить Client ID</button>
-          <div id="google-btn" class="google-btn-wrap"></div>
+          <button id="acc-google-browser" class="modal-close primary" type="button">Войти с Google</button>
+          <div id="google-btn" class="google-btn-wrap hidden"></div>
           <p id="acc-status" class="prov-status"></p>
-          <p class="hint">Client ID создаётся один раз: Google Cloud Console → Credentials → OAuth client ID → Web application.</p>
+          <p class="hint">Откроется accounts.google.com в браузере. Пароль и данные ввода в приложение не отправляются.</p>
         </div>
 
         <div id="account-signed-in" class="hidden">
@@ -332,6 +392,54 @@
         <button id="prov-save" class="modal-close primary">Сохранить</button>
         <button id="prov-test" class="modal-close">Проверить подключение</button>
         <button id="prov-clear" class="modal-close danger">Отключить провайдера</button>
+      </div>
+    </div>
+
+    <!-- ===== Добавление API-ключа ===== -->
+    <div id="keys-modal" class="modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-sheet">
+        <div class="modal-handle"></div>
+        <h2>Добавить API-ключ</h2>
+        <label class="field">
+          <span>Тип ключа</span>
+          <select id="key-provider">
+            <option value="gemini">Google Gemini</option>
+            <option value="openrouter">OpenRouter</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>API-ключ</span>
+          <input id="key-value" type="password" placeholder="Вставьте ключ…" autocomplete="off">
+        </label>
+        <div id="key-status" class="prov-status"></div>
+        <div id="key-progress" class="prov-progress hidden"><div id="key-progress-bar" class="prov-progress-bar"></div></div>
+        <button id="key-add" class="modal-close primary">Добавить</button>
+        <button id="key-close" class="modal-close">Закрыть</button>
+      </div>
+    </div>
+
+    <!-- ===== Предупреждение ===== -->
+    <div id="warning-modal" class="modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-sheet">
+        <div class="modal-handle"></div>
+        <h2>Предупреждение!</h2>
+        <p>Некоторые модели кроме OpenCode Console могут быть меньше функций, например у Gemini скорей всего не будет показываться мышление, контекст и так далее.</p>
+        <p><strong>Советую использовать модели OpenCode Console</strong></p>
+        <button id="warning-close" class="modal-close primary">Понятно</button>
+      </div>
+    </div>
+
+    <!-- ===== Подтверждение действия电话 ===== -->
+    <div id="confirm-modal" class="modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-sheet">
+        <div class="modal-handle"></div>
+        <h2>Подтверждение</h2>
+        <p id="confirm-text"></p>
+        <button id="confirm-yes" class="modal-close primary">Разрешить</button>
+        <button id="confirm-no" class="modal-close">Отмена</button>
       </div>
     </div>
 
