@@ -9,6 +9,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.ValueCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
@@ -17,6 +18,8 @@ public class MainActivity extends AppCompatActivity {
     private WebView webView;
     private ConsoleServer console;
     private ActivityResultLauncher<Uri> folderPicker;
+    private ActivityResultLauncher<String[]> imagePicker;
+    private ValueCallback<Uri[]> filePathCallback;
     private String folderUri = "";
 
     @Override
@@ -42,6 +45,24 @@ public class MainActivity extends AppCompatActivity {
                     }
                 });
 
+        // WebView <input type="file" accept="image/*"> без этого не открывает галерею.
+        imagePicker = registerForActivityResult(
+                new ActivityResultContracts.OpenDocument(),
+                uri -> {
+                    if (filePathCallback == null) return;
+                    if (uri == null) {
+                        filePathCallback.onReceiveValue(null);
+                    } else {
+                        try {
+                            getContentResolver().takePersistableUriPermission(
+                                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        } catch (Exception ignored) {
+                        }
+                        filePathCallback.onReceiveValue(new Uri[]{uri});
+                    }
+                    filePathCallback = null;
+                });
+
         // Встроенная консоль поднимается вместе с приложением.
         console = new ConsoleServer(this);
         console.setFolderUri(folderUri);
@@ -60,7 +81,21 @@ public class MainActivity extends AppCompatActivity {
 
         webView.addJavascriptInterface(new JsBridge(), "ZilerNative");
         webView.setWebViewClient(new WebViewClient());
-        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                             FileChooserParams params) {
+                if (filePathCallback != null) filePathCallback.onReceiveValue(null);
+                filePathCallback = callback;
+                try {
+                    imagePicker.launch(new String[]{"image/*"});
+                } catch (Exception e) {
+                    filePathCallback.onReceiveValue(null);
+                    filePathCallback = null;
+                }
+                return true;
+            }
+        });
         // Грузим UI из встроенного сервера, чтобы window.location.origin
         // автоматически указывал на встроенный API.
         webView.loadUrl("http://127.0.0.1:" + console.port() + "/");

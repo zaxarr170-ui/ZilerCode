@@ -281,7 +281,8 @@ public class ConsoleServer {
             else if ("error".equals(kind)) d.put("content", "\n\n[ошибка: " + delta + "]");
             else d.put("content", delta);
             choice.put("delta", d);
-            choice.put("finish_reason", JSONObject.NULL);
+            // Клиент считает ответ готовым только когда сервер явно сказал "stop".
+            choice.put("finish_reason", "done".equals(kind) ? "stop" : JSONObject.NULL);
             JSONArray choices = new JSONArray();
             choices.put(choice);
             chunk.put("choices", choices);

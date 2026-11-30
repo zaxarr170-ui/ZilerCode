@@ -344,7 +344,9 @@
       div.append(files);
     }
 
-    const text = document.createTextNode(m.text || "");
+    const text = document.createElement("span");
+    text.className = "msg-text";
+    text.innerHTML = renderMarkdown(m.text || "");
     const time = document.createElement("span");
     time.className = "msg-time";
     time.textContent = fmtTime(m.at);
@@ -662,7 +664,8 @@
       }
     };
 
-    if (!res.body || contentType.includes("application/json")) {
+    let complete = contentType.includes("application/json");
+    if (!res.body || complete) {
       const data = await res.json();
       const m = data.choices?.[0]?.message || {};
       emit("reasoning", m.reasoning_content || m.reasoning || m.thinking || "");
@@ -681,7 +684,8 @@
           const t = line.trim();
           if (!t.startsWith("data:")) continue;
           const payload = t.slice(5).trim();
-          if (!payload || payload === "[DONE]") continue;
+          if (payload === "[DONE]") { complete = true; continue; }
+          if (!payload) continue;
           try {
             const chunk = JSON.parse(payload);
             const delta = chunk.choices?.[0]?.delta || {};
@@ -689,10 +693,15 @@
             const c = delta.content;
             if (r) emit("reasoning", r);
             if (c) emit("text", c);
+            if (chunk.choices?.[0]?.finish_reason) complete = true;
             if ((r || c) && hooks.onProgress) hooks.onProgress();
           } catch (e) { /* неполный кусок */ }
         }
       }
+    }
+    // Обрыв соединения без финального chunk != готовый ответ.
+    if (!complete && !(currentAbort && currentAbort.signal.aborted)) {
+      throw new Error("Ответ оборвался — сервер не подтвердил конец. Повторите запрос.");
     }
     return { text, reasoning };
   }
@@ -726,8 +735,9 @@
           }
           bubble.reasoningPre.textContent = msg.reasoning;
         },
-        onText: () => {
-          bubble.text.data = maskToolText(msg.text);
+        onText: (delta) => {
+          msg.text += delta;
+          setBubbleText(bubble, maskToolText(msg.text));
         },
         onProgress: () => {
           if (isNearBottom(box)) box.scrollTop = box.scrollHeight;
@@ -740,7 +750,7 @@
 
       if (!calls.length) {
         msg.text = visible || "(пустой ответ)";
-        bubble.text.data = msg.text;
+        setBubbleText(bubble, msg.text);
         if (bubble.reasoningBlock) bubble.reasoningBlock.open = false;
         chat.updatedAt = new Date().toISOString();
         saveState();
@@ -749,7 +759,7 @@
       }
 
       msg.text = visible || "Выполняю действие с файлами…";
-      bubble.text.data = msg.text;
+      setBubbleText(bubble, msg.text);
       if (bubble.reasoningBlock) bubble.reasoningBlock.open = false;
       chat.updatedAt = new Date().toISOString();
       saveState();
@@ -787,7 +797,15 @@
           renderMessages();
         }
       } else {
-        throw e;
+        const last = chat.messages[chat.messages.length - 1];
+        if (last && last.role === "assistant" && last.text) {
+          last.text += "\n\n[Соединение прервано — ответ может быть неполным]";
+          saveState();
+          renderMessages();
+        } else {
+          addMessage(chat.id, "assistant", "Ошибка подключения: " + e.message);
+          renderMessages();
+        }
       }
     } finally {
       currentAbort = null;
@@ -1079,6 +1097,8 @@
         headers: key ? { Authorization: "Bearer " + key } : {},
       });
       if (!res.ok) throw new Error("HTTP " + res.status);
+      const ct = res.headers.get("content-type") || "";
+      if (!ct.includes("json")) throw new Error("Сервер вернул " + (ct || "HTML") + " вместо JSON. Нужен Base URL с /v1.");
       const data = await res.json();
       const count = Array.isArray(data.data) ? data.data.length : 0;
       status.textContent = count
@@ -1098,6 +1118,30 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
+  }
+
+  // Минимальный markdown: жирный, курсив, inline-код и сворачиваемые блоки кода.
+  function renderMarkdown(src) {
+    const blocks = [];
+    let safe = String(src || "").replace(/```([\w-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+      const token = "\u0000CODE" + blocks.length + "\u0000";
+      blocks.push(
+        '<div class="code-block"><div class="code-head"><span>' + escapeHtml(lang || "код") + "</span>" +
+        '<button type="button" class="code-copy" data-code="' + encodeURIComponent(code) + '">Копировать</button></div>' +
+        "<pre><code>" + escapeHtml(code.replace(/\n$/, "")) + "</code></pre></div>"
+      );
+      return token;
+    });
+    safe = escapeHtml(safe)
+      .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>")
+      .replace(/\n/g, "<br>");
+    return safe.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => blocks[Number(i)] || "");
+  }
+
+  function setBubbleText(bubble, value) {
+    if (bubble && bubble.text) bubble.text.innerHTML = renderMarkdown(value);
   }
 
   async function checkKeyModels() {
@@ -1148,6 +1192,7 @@
           signal: ctrl.signal,
         });
         if (!res.ok) return { id, ok: false };
+        if (!(res.headers.get("content-type") || "").includes("json")) return { id, ok: false };
         const data = await res.json();
         const text = (data.choices?.[0]?.message?.content || data.choices?.[0]?.text || "").toLowerCase();
         return { id, ok: text.includes("я ии") };
@@ -1169,6 +1214,8 @@
         try { const err = await res.json(); detail = err?.error?.message || err?.error?.status || detail; } catch {}
         throw new Error(detail);
       }
+      const ct = res.headers.get("content-type") || "";
+      if (!ct.includes("json")) throw new Error("Сервер вернул " + (ct || "HTML") + " вместо JSON. Нужен Base URL с /v1.");
       const data = await res.json();
       const models = Array.isArray(data.data) ? data.data : [];
       if (!models.length) {
@@ -1358,6 +1405,15 @@
         e.preventDefault();
         document.getElementById("composer").requestSubmit();
       }
+    });
+
+    // Кнопка «Копировать» внутри свернутого блока кода.
+    document.getElementById("messages").addEventListener("click", async (e) => {
+      const btn = e.target.closest(".code-copy");
+      if (!btn) return;
+      const ok = await copyText(decodeURIComponent(btn.dataset.code || ""));
+      btn.textContent = ok ? "Скопировано" : "Не вышло";
+      setTimeout(() => { btn.textContent = "Копировать"; }, 1200);
     });
 
     // Прикрепление изображения: label сам открывает системный picker (надёжнее на мобильных)
