@@ -10,8 +10,8 @@ android {
         applicationId "com.zilercode.app"
         minSdk 24
         targetSdk 34
-        versionCode 13
-        versionName "0.8.6"
+        versionCode 14
+        versionName "0.8.7"
     }
 
     buildTypes {
