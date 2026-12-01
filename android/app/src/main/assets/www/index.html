@@ -131,15 +131,15 @@
       </section>
 
       <section class="settings-group">
-        <h2>Правила модели</h2>
+        <h2>Правила для модели</h2>
         <button id="row-rules" class="settings-row">
           <span>
-            <span class="row-title">Системные правила</span>
+            <span class="row-title">Правила пользователя</span>
             <span id="rules-value" class="row-sub">Загружается…</span>
           </span>
           <span class="row-arrow">›</span>
         </button>
-        <p class="hint">Файл <code>rules.md</code> в папке ZilerCode. Модель читает его перед каждым ответом.</p>
+        <p class="hint">Твои правила для всех чатов. Системные инструкции ZilerCode добавляются отдельно и скрыто. Поддерживаются <code>AGENTS.md</code> и <code>rules.md</code>.</p>
       </section>
 
       <section class="settings-group">
@@ -287,15 +287,16 @@
       <div class="modal-backdrop"></div>
       <div class="modal-sheet">
         <div class="modal-handle"></div>
-        <h2>Правила модели</h2>
-        <p class="muted small">Эти правила отправляются модели как системное сообщение. Можно редактировать тут (сохранится в приложении) или менять файл <code>rules.md</code>.</p>
+        <h2>Правила для модели</h2>
+        <p class="muted small">Это твои пользовательские правила. Они применяются ко всем чатам. Системные инструкции ZilerCode (роль приложения, инструменты, режим План/Билд) добавляются отдельно и скрыто.</p>
         <label class="field">
-          <span>Правила</span>
-          <textarea id="rules-text" rows="10" placeholder="Напиши правила для модели…"></textarea>
+          <span>Пользовательские правила</span>
+          <textarea id="rules-text" rows="10" placeholder="Например: отвечай кратко, пиши код без воды…"></textarea>
         </label>
         <div id="rules-status" class="prov-status"></div>
         <button id="rules-save" class="modal-close primary">Сохранить</button>
-        <button id="rules-reset" class="modal-close">Сбросить к rules.md</button>
+        <button id="rules-reset" class="modal-close">Сбросить к файлу</button>
+        <button id="rules-clear" class="modal-close danger">Очистить правила</button>
         <button id="rules-close" class="modal-close">Закрыть</button>
       </div>
     </div>

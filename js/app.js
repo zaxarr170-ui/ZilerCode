@@ -32,6 +32,7 @@
         modelId: "big-pickle",
       },
       rulesOverride: "",
+      rulesDisabled: false,
       reasoningLevel: "",
     },
     apiKeys: [],
@@ -64,6 +65,7 @@
   let state = loadState();
   let currentScreen = "chats";
   let rulesText = "";
+  let rulesSource = ""; // "override" | "AGENTS.md" | "rules.md" | ""
 
   // Встроенные правила. Не редактируются из приложения, добавляются в КАЖДЫЙ user-промт.
   const BUILTIN_RULES = "Контекст приложения: ты отвечаешь внутри оболочки ZilerCode. Автор приложения — \"Ziler_mods\", платформа TikTok: \"@ziler_mods\", телеграм: \"ziler_antidisestablishmentanaris\" или ссылка \"t.me/ziler_antidisestablishmentanaris?direct\".\n" +
@@ -615,20 +617,31 @@
   }
 
   async function loadRules() {
-    // Приоритет: локальный override из настроек, иначе файл rules.md рядом с приложением
+    // Приоритет: отключено пользователем > override в приложении > AGENTS.md > rules.md
+    if (state.settings.rulesDisabled) {
+      rulesText = "";
+      rulesSource = "";
+      return;
+    }
     const override = (state.settings.rulesOverride || "").trim();
     if (override) {
       rulesText = override;
+      rulesSource = "override";
       return;
     }
-    try {
-      const res = await fetch("./rules.md", { cache: "no-store" });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      rulesText = (await res.text()).trim();
-    } catch (e) {
-      console.warn("Не удалось загрузить rules.md:", e);
-      rulesText = "";
+    for (const name of ["./AGENTS.md", "./rules.md"]) {
+      try {
+        const res = await fetch(name, { cache: "no-store" });
+        if (!res.ok) continue;
+        rulesText = (await res.text()).trim();
+        rulesSource = name.replace("./", "");
+        return;
+      } catch (e) {
+        console.warn("Не удалось загрузить " + name + ":", e);
+      }
     }
+    rulesText = "";
+    rulesSource = "";
   }
 
   function hasNative() {
@@ -655,6 +668,7 @@
 
   function buildMessages(chat) {
     const messages = [];
+    // Порядок: пользовательские правила -> системные инструменты приложения -> скрытый хвост (BUILTIN+режим) в сообщениях.
     if (rulesText) messages.push({ role: "system", content: rulesText });
     const tools = toolRulesText();
     if (tools) messages.push({ role: "system", content: tools });
@@ -1043,8 +1057,8 @@
     document.getElementById("provider-value").textContent = provText;
 
     const rulesLabel = state.settings.rulesOverride.trim()
-      ? "Свои правила (сохранены в приложении)"
-      : (rulesText ? `Из rules.md · ${rulesText.length} симв.` : "Файл rules.md не загружен");
+      ? `Свои правила · в приложении · ${rulesText.length} симв.`
+      : (rulesSource ? `Из ${rulesSource} · ${rulesText.length} симв.` : "Нет пользовательских правил");
     document.getElementById("rules-value").textContent = rulesLabel;
 
     let folderLabel = "Не выбрана";
@@ -1067,13 +1081,19 @@
 
   /* ---------- Правила ---------- */
 
+  function rulesStatusText() {
+    if (state.settings.rulesDisabled) return "Пользовательские правила отключены. Системные инструкции ZilerCode всё равно применяются скрыто.";
+    if (state.settings.rulesOverride.trim()) return "Источник: сохранено в приложении. Системные инструкции ZilerCode добавляются отдельно и скрыто.";
+    if (rulesSource) return `Источник: ${rulesSource}. Системные инструкции ZilerCode добавляются отдельно и скрыто.`;
+    return "Пользовательских правил нет. Системные инструкции ZilerCode всё равно применяются скрыто.";
+  }
+
   function openRulesModal() {
-    document.getElementById("rules-text").value =
-      state.settings.rulesOverride.trim() || rulesText || "";
+    document.getElementById("rules-text").value = state.settings.rulesDisabled
+      ? ""
+      : (state.settings.rulesOverride.trim() || rulesText || "");
     const status = document.getElementById("rules-status");
-    status.textContent = state.settings.rulesOverride.trim()
-      ? "Сейчас используются правила, сохранённые в приложении."
-      : "Сейчас используются правила из файла rules.md.";
+    status.textContent = rulesStatusText();
     status.className = "prov-status";
     document.getElementById("rules-modal").classList.remove("hidden");
   }
@@ -1093,25 +1113,41 @@
   async function saveRules() {
     const text = document.getElementById("rules-text").value;
     state.settings.rulesOverride = text;
+    state.settings.rulesDisabled = !text.trim();
     saveState();
     await loadRules();
     renderSettings();
     const status = document.getElementById("rules-status");
-    status.textContent = "Сохранено. Модель будет использовать эти правила.";
+    status.textContent = text.trim()
+      ? "Сохранено. Модель будет использовать эти правила."
+      : "Пусто: пользовательские правила отключены. Системные инструкции ZilerCode остались.";
     status.className = "prov-status ok";
   }
 
   async function resetRules() {
     state.settings.rulesOverride = "";
+    state.settings.rulesDisabled = false;
     saveState();
     await loadRules();
     renderSettings();
     document.getElementById("rules-text").value = rulesText || "";
     const status = document.getElementById("rules-status");
-    status.textContent = rulesText
-      ? "Сброшено к rules.md."
-      : "Override убран, но rules.md не удалось загрузить.";
-    status.className = "prov-status" + (rulesText ? " ok" : " err");
+    status.textContent = rulesSource
+      ? `Сброшено к файлу ${rulesSource}.`
+      : "Override убран, файл правил не найден.";
+    status.className = "prov-status" + (rulesSource ? " ok" : " err");
+  }
+
+  async function clearRules() {
+    state.settings.rulesOverride = "";
+    state.settings.rulesDisabled = true;
+    saveState();
+    await loadRules();
+    renderSettings();
+    document.getElementById("rules-text").value = "";
+    const status = document.getElementById("rules-status");
+    status.textContent = "Пользовательские правила очищены. Системные инструкции ZilerCode остались.";
+    status.className = "prov-status ok";
   }
 
   /* ---------- Провайдер ---------- */
@@ -1857,6 +1893,7 @@
     document.getElementById("row-rules").addEventListener("click", openRulesModal);
     document.getElementById("rules-save").addEventListener("click", saveRules);
     document.getElementById("rules-reset").addEventListener("click", resetRules);
+    document.getElementById("rules-clear").addEventListener("click", clearRules);
     document.getElementById("rules-close").addEventListener("click", closeRulesModal);
     document.querySelector("#rules-modal .modal-backdrop").addEventListener("click", closeRulesModal);
     document.getElementById("row-api-guide").addEventListener("click", openApiGuideModal);
