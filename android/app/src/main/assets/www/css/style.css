@@ -123,9 +123,9 @@ button, input, textarea {
   height: 32px;
   border-radius: 10px;
   background: var(--accent-strong);
-  color: #fff;
+  color: var(--on-accent, #111);
   font-weight: 800;
-  border: 1px solid rgba(255,255,255,0.12);
+  border: 1px solid rgba(127,127,127,0.25);
 }
   font-size: 17px;
 }
@@ -295,8 +295,8 @@ button, input, textarea {
 .msg.user {
   align-self: flex-end;
   background: var(--accent-strong);
-  color: #fff;
-  border: 1px solid rgba(255,255,255,0.08);
+  color: var(--on-accent, #111);
+  border: 1px solid rgba(127,127,127,0.25);
   border-bottom-right-radius: 6px;
 }
 
@@ -352,10 +352,10 @@ button, input, textarea {
   flex: none;
   width: 44px;
   height: 44px;
-  border: 1px solid rgba(255,255,255,0.12);
+  border: 1px solid rgba(127,127,127,0.25);
   border-radius: 14px;
   background: var(--accent-strong);
-  color: #fff;
+  color: var(--on-accent, #111);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -1019,10 +1019,11 @@ button, input, textarea {
   --bg: #080808;
   --surface: #121212;
   --surface-2: #1c1c1c;
-  --text: #f7f7f7;
+  --text: #f5f5f5;
   --muted: #a3a3a3;
-  --accent: #f5f5f5;
-  --accent-strong: #ffffff;
+  --accent: #e5e5e5;
+  --accent-strong: #f5f5f5;
+  --on-accent: #111111;
   --border: rgba(255, 255, 255, 0.14);
   --danger: #ff6b6b;
   --shadow: 0 8px 30px rgba(0, 0, 0, 0.55);
@@ -1034,8 +1035,11 @@ button, input, textarea {
   --text: #111111;
   --muted: #666666;
   --accent: #111111;
-  --accent-strong: #000000;
+  --accent-strong: #111111;
+  --on-accent: #ffffff;
   --border: rgba(0, 0, 0, 0.12);
+  --danger: #dc2626;
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
 }
 @media (prefers-color-scheme: light) {
   [data-theme="system"] {
@@ -1045,8 +1049,11 @@ button, input, textarea {
     --text: #111111;
     --muted: #666666;
     --accent: #111111;
-    --accent-strong: #000000;
+    --accent-strong: #111111;
+    --on-accent: #ffffff;
     --border: rgba(0, 0, 0, 0.12);
+    --danger: #dc2626;
+    --shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
   }
 }
 * { -webkit-tap-highlight-color: transparent !important; }
