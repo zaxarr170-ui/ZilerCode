@@ -82,12 +82,19 @@
         </label>
         <div class="composer-input-wrap">
           <textarea id="msg-input" rows="1" placeholder="Сообщение…" autocomplete="off"></textarea>
-          <select id="reasoning-select" class="reasoning-select" title="Уровень мышления (если поддерживается моделью)" aria-label="Уровень мышления">
-            <option value="">🧠 авто</option>
-            <option value="low">🧠 низкий</option>
-            <option value="medium">🧠 средний</option>
-            <option value="high">🧠 высокий</option>
-          </select>
+          <div class="composer-meta-row">
+            <select id="mode-select" class="reasoning-select mode-select" title="Режим задачи: Обычный, План или Билд" aria-label="Режим задачи">
+              <option value="none">Обычный</option>
+              <option value="plan">План</option>
+              <option value="build">Билд</option>
+            </select>
+            <select id="reasoning-select" class="reasoning-select" title="Уровень мышления (если поддерживается моделью)" aria-label="Уровень мышления">
+              <option value="">🧠 авто</option>
+              <option value="low">🧠 низкий</option>
+              <option value="medium">🧠 средний</option>
+              <option value="high">🧠 высокий</option>
+            </select>
+          </div>
         </div>
         <button type="submit" id="send-btn" class="send-btn" title="Отправить" aria-label="Отправить">
           <svg viewBox="0 0 24 24"><path d="M4 12 20 4l-4 16-4-7-8-1Z"/></svg>
@@ -136,6 +143,18 @@
       </section>
 
       <section class="settings-group">
+        <h2>Подключение моделей</h2>
+        <button id="row-api-guide" class="settings-row">
+          <span>
+            <span class="row-title">Гайд по API и ключам</span>
+            <span class="row-sub">OpenRouter, Gemini, Ollama, свой сервер</span>
+          </span>
+          <span class="row-arrow">›</span>
+        </button>
+        <p class="hint">Показывает, где взять ключ/URL и куда вставить в ZilerCode.</p>
+      </section>
+
+      <section class="settings-group">
         <h2>Файлы</h2>
         <button id="row-folder" class="settings-row">
           <span>
@@ -168,30 +187,8 @@
       </section>
 
       <section class="settings-group">
-        <h2>Аккаунт</h2>
-        <button id="row-account" class="settings-row">
-          <span>
-            <span class="row-title">Войти или зарегистрироваться</span>
-            <span id="account-value" class="row-sub">Без аккаунта — как в MargyCode</span>
-          </span>
-          <span class="row-arrow">›</span>
-        </button>
-        <p class="hint">Вход через Google даёт профиль и основу для синхронизации. Модели подключаются отдельно.</p>
-      </section>
-
-      <section class="settings-group">
-        <h2>Синхронизация чатов</h2>
-        <div class="settings-row static">
-          <span>
-            <span class="row-title">Синхронизация</span>
-            <span class="row-sub">Появится позже, чаты хранятся локально</span>
-          </span>
-          <span class="badge">скоро</span>
-        </div>
-      </section>
-
-      <section class="settings-group">
         <h2>Данные</h2>
+        <p class="hint">Чаты хранятся локально на устройстве.</p>
         <button id="row-export" class="settings-row">
           <span class="row-title">Экспорт чатов (JSON)</span>
           <span class="row-arrow">›</span>
@@ -247,14 +244,14 @@
     <div id="drawer" class="drawer hidden">
       <div class="drawer-backdrop"></div>
       <aside class="drawer-panel">
-        <div class="drawer-head">ZilerCode</div>
-        <button id="drawer-chats" class="drawer-item">Чаты</button>
-        <button id="drawer-new-chat" class="drawer-item">Новый чат</button>
-        <button id="drawer-settings" class="drawer-item">Настройки</button>
-        <button id="drawer-warning" class="drawer-item">Предупреждение!</button>
-        <button id="drawer-export" class="drawer-item">Экспорт чатов</button>
-        <button id="drawer-clear" class="drawer-item danger">Очистить чаты</button>
-        <div class="drawer-hint">Свайп вправо открывает чаты, как в DeepSeek и MargyCode</div>
+        <div class="drawer-head"><span class="logo drawer-logo">Z</span><span>ZilerCode</span></div>
+        <button id="drawer-chats" class="drawer-item"><span class="drawer-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H7l-3 3V5z"/></svg></span><span>Чаты</span></button>
+        <button id="drawer-new-chat" class="drawer-item"><span class="drawer-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span>Новый чат</span></button>
+        <button id="drawer-settings" class="drawer-item"><span class="drawer-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm8 4a7 7 0 0 0-.1-1l2-1.5-2-3.5-2.3 1a7 7 0 0 0-1.7-1L15.5 3h-7L8 6a7 7 0 0 0-1.7 1l-2.3-1-2 3.5L4 11a7 7 0 0 0 0 2l-2 1.5 2 3.5 2.3-1a7 7 0 0 0 1.7 1l.5 3h7l.5-3a7 7 0 0 0 1.7-1l2.3 1 2-3.5-2-1.5c.1-.3.1-.7.1-1Z"/></svg></span><span>Настройки</span></button>
+        <button id="drawer-warning" class="drawer-item"><span class="drawer-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4 2 20h20L12 4Zm0 5v5m0 3h.01"/></svg></span><span>Предупреждение!</span></button>
+        <button id="drawer-export" class="drawer-item"><span class="drawer-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 19h14"/></svg></span><span>Экспорт чатов</span></button>
+        <button id="drawer-clear" class="drawer-item danger"><span class="drawer-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 7h14M9 7V5h6v2m-7 4v6m4-6v6m4-6v6M7 7l1 12h8l1-12"/></svg></span><span>Очистить чаты</span></button>
+        <div class="drawer-hint">Свайп вправо открывает, свайп влево закрывает</div>
       </aside>
     </div>
 
@@ -303,33 +300,59 @@
       </div>
     </div>
 
-    <!-- ===== Модалка аккаунта ===== -->
-    <div id="account-modal" class="modal hidden">
+    <!-- ===== Гайд по API ===== -->
+    <div id="api-guide-modal" class="modal hidden">
       <div class="modal-backdrop"></div>
       <div class="modal-sheet">
         <div class="modal-handle"></div>
-        <h2>Аккаунт</h2>
-        <p class="muted small">Кнопка открывает браузер Google. Синхронизация чатов появится после серверной части; сейчас чаты хранятся локально.</p>
+        <h2>Гайд по API и ключам</h2>
+        <p class="muted small">ZilerCode может работать через встроенную консоль или внешний OpenAI-совместимый API.</p>
 
-        <div id="account-signed-out">
-          <button id="acc-google-browser" class="modal-close primary" type="button">Войти с Google</button>
-          <div id="google-btn" class="google-btn-wrap hidden"></div>
-          <p id="acc-status" class="prov-status"></p>
-          <p class="hint">Откроется accounts.google.com в браузере. Пароль и данные ввода в приложение не отправляются.</p>
-        </div>
-
-        <div id="account-signed-in" class="hidden">
-          <div class="account-card">
-            <img id="acc-avatar" class="acc-avatar" alt="" referrerpolicy="no-referrer">
-            <div class="account-info">
-              <div id="acc-name" class="acc-name"></div>
-              <div id="acc-email" class="acc-email"></div>
-            </div>
+        <details class="guide-item" open>
+          <summary>OpenRouter</summary>
+          <div class="guide-body">
+            <p>1. Зарегистрируйся на <code>openrouter.ai</code> и создай API-ключ.</p>
+            <p>2. В ZilerCode открой модели → «Добавить API-ключ» или настройки провайдера.</p>
+            <p>3. Base URL: <code>https://openrouter.ai/api/v1</code></p>
+            <p>4. Ключ: <code>sk-or-...</code></p>
+            <p>5. Модель: например <code>openrouter/auto</code> или конкретная модель из каталога OpenRouter.</p>
           </div>
-          <button id="acc-signout" class="modal-close danger">Выйти</button>
-        </div>
+        </details>
 
-        <button id="acc-close" class="modal-close">Закрыть</button>
+        <details class="guide-item">
+          <summary>Google Gemini (API-ключ)</summary>
+          <div class="guide-body">
+            <p>1. Получи API-ключ в Google AI Studio.</p>
+            <p>2. Base URL: <code>https://generativelanguage.googleapis.com/v1beta/openai</code></p>
+            <p>3. Ключ: вставь ключ из AI Studio.</p>
+            <p>4. Модель: например <code>gemini-2.0-flash</code> или доступная в твоём аккаунте.</p>
+            <p>5. Это подключение по API-ключу, не вход через Google-аккаунт в приложении.</p>
+          </div>
+        </details>
+
+        <details class="guide-item">
+          <summary>Ollama на ПК</summary>
+          <div class="guide-body">
+            <p>1. Установи Ollama на ПК и запусти модель, например <code>ollama run llama3.1</code>.</p>
+            <p>2. Убедись, что телефон и ПК в одной сети, или используй доступный адрес.</p>
+            <p>3. Base URL: <code>http://IP-ПК:11434/v1</code></p>
+            <p>4. Ключ обычно не нужен — можно оставить пустым.</p>
+            <p>5. Модель: имя модели Ollama, например <code>llama3.1</code>.</p>
+          </div>
+        </details>
+
+        <details class="guide-item">
+          <summary>Свой OpenAI-compatible сервер</summary>
+          <div class="guide-body">
+            <p>1. Нужен сервер, который понимает <code>/v1/chat/completions</code> или совместимый OpenAI API.</p>
+            <p>2. Base URL: полный URL до <code>/v1</code>, например <code>https://example.com/v1</code>.</p>
+            <p>3. Ключ: если сервер требует авторизацию.</p>
+            <p>4. Модель: точное имя модели, как ожидает сервер.</p>
+            <p>5. После заполнения нажми «Проверить» — ZilerCode попробует получить список моделей или сделать тестовый запрос.</p>
+          </div>
+        </details>
+
+        <button id="api-guide-close" class="modal-close">Закрыть</button>
       </div>
     </div>
 
@@ -346,7 +369,7 @@
           <select id="prov-preset">
             <option value="localconsole">Своя консоль ZilerCode (этот сервер)</option>
             <option value="openrouter">OpenRouter (бесплатные модели)</option>
-            <option value="gemini">Google Gemini (по аккаунту Google)</option>
+            <option value="gemini">Google Gemini (API-ключ)</option>
             <option value="ollama">Ollama на ПК</option>
             <option value="custom">Свой сервер</option>
           </select>
@@ -455,7 +478,6 @@
     </div>
 
   </div>
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="js/app.js"></script>
   <script>
     if ("serviceWorker" in navigator) {

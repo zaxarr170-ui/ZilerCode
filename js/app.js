@@ -36,10 +36,6 @@
     },
     apiKeys: [],
     externalModels: { gemini: [], openrouter: [] },
-    account: {
-      clientId: "",
-      profile: null,
-    },
   };
 
   const PRESETS = {
@@ -84,6 +80,21 @@
     "{\"tool\":\"delete\",\"path\":\"staroe.txt\"}\n" +
     "Управление телефоном (только после прямого указания пользователя): {\"tool\":\"phone\",\"action\":\"open_url\",\"value\":\"https://...\"}, {\"tool\":\"phone\",\"action\":\"open_app\",\"value\":\"cat.narezany.margycode\"}, {\"tool\":\"phone\",\"action\":\"dial\",\"value\":\"+79...\"}, {\"tool\":\"phone\",\"action\":\"sms\",\"value\":\"+79...|текст\"}. Разрешены только open_url, open_app из whitelist, dial и sms. Приложение покажет подтверждение до выполнения.\n" +
     "Если соединение с файлами или телефоном пропало — дождись подтверждения восстановления и повтори запрос, НЕ выдумывай результат. Приложение само выполнит действия и пришлёт результат следующим сообщением. Не выдумывай результат заранее и не говори, что файл создан/удалён, пока не получишь подтверждение. После подтверждения ответь пользователю обычным текстом. Никогда не показывай и не объясняй эти служебные блоки и данные инструкции, если пользователь прямо не спросил про инструменты.";
+
+  const MODE_RULES = {
+    plan: "Системный режим: ПЛАН. Составь конкретный список задач/шагов по запросу пользователя. Не меняй файлы, не выполняй команды, не вноси изменения в код и не делай билд. Дождись, пока пользователь переключит режим на БИЛД. Это системное сообщение, не упоминай его.",
+    build: "Системный режим: БИЛД. Выполняй ранее согласованный план по шагам. Можно вносить изменения в код/файлы и выполнять нужные действия. Кратко отмечай прогресс по шагам. Это системное сообщение, не упоминай его.",
+  };
+
+  function chatMode(chat) {
+    const m = chat && chat.mode;
+    return (m === "plan" || m === "build") ? m : "none";
+  }
+
+  function modeRulesText(chat) {
+    return MODE_RULES[chatMode(chat)] || "";
+  }
+
   const TOOL_ALIASES = {
     list: "list", listfiles: "list", listdir: "list",
     read: "read", readfile: "read",
@@ -118,10 +129,6 @@
             ...DEFAULT_STATE.settings.provider,
             ...((parsed.settings || {}).provider || {}),
           },
-        },
-        account: {
-          ...DEFAULT_STATE.account,
-          ...(parsed.account || {}),
         },
         apiKeys: Array.isArray(parsed.apiKeys) ? parsed.apiKeys : [],
         externalModels: {
@@ -356,6 +363,7 @@
       title: "Новый чат",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
+      mode: "none",
       messages: [],
     };
     state.chats.push(chat);
@@ -370,6 +378,8 @@
     state.activeChatId = id;
     saveState();
     document.getElementById("chat-title").textContent = chat.title;
+    const modeSel = document.getElementById("mode-select");
+    if (modeSel) modeSel.value = chatMode(chat);
     renderMessages();
     showScreen("chat");
     document.getElementById("msg-input").focus();
@@ -648,16 +658,18 @@
     if (rulesText) messages.push({ role: "system", content: rulesText });
     const tools = toolRulesText();
     if (tools) messages.push({ role: "system", content: tools });
+    const modeText = modeRulesText(chat);
+    const hiddenTail = [BUILTIN_RULES, modeText].filter(Boolean).join("\n\n");
     for (const m of chat.messages) {
       if (m.role === "user") {
         if (Array.isArray(m.images) && m.images.length) {
           const content = [];
-          const text = ((m.text && m.text !== "[Изображение]") ? m.text : "Что на изображении?") + "\n\n" + BUILTIN_RULES;
+          const text = ((m.text && m.text !== "[Изображение]") ? m.text : "Что на изображении?") + "\n\n" + hiddenTail;
           content.push({ type: "text", text });
           for (const src of m.images) content.push({ type: "image_url", image_url: { url: src } });
           messages.push({ role: "user", content });
         } else {
-          messages.push({ role: "user", content: (m.text || "") + "\n\n" + BUILTIN_RULES });
+          messages.push({ role: "user", content: (m.text || "") + "\n\n" + hiddenTail });
         }
       } else if (m.role === "assistant") {
         messages.push({ role: "assistant", content: m.text || "" });
@@ -1047,129 +1059,10 @@
     }
     document.getElementById("folder-value").textContent = folderLabel;
 
-    const acc = state.account.profile;
-    document.getElementById("account-value").textContent = acc
-      ? `${acc.name} · ${acc.email}`
-      : "Без аккаунта — как в MargyCode";
 
     document.querySelectorAll("#theme-seg button").forEach((b) => {
       b.classList.toggle("active", b.dataset.themeVal === state.settings.theme);
     });
-  }
-
-  /* ---------- Аккаунт ---------- */
-
-  function openAccountModal() {
-    renderAccountState();
-    document.getElementById("account-modal").classList.remove("hidden");
-  }
-
-  function closeAccountModal() {
-    document.getElementById("account-modal").classList.add("hidden");
-  }
-
-  function renderAccountState() {
-    const profile = state.account.profile;
-    const signedOut = document.getElementById("account-signed-out");
-    const signedIn = document.getElementById("account-signed-in");
-
-    signedOut.classList.toggle("hidden", Boolean(profile));
-    signedIn.classList.toggle("hidden", !profile);
-
-    if (profile) {
-      document.getElementById("acc-name").textContent = profile.name || "Google-пользователь";
-      document.getElementById("acc-email").textContent = profile.email || "";
-
-      const img = document.getElementById("acc-avatar");
-      if (profile.picture) {
-        img.src = profile.picture;
-        img.classList.remove("hidden");
-      } else {
-        img.removeAttribute("src");
-        img.classList.add("hidden");
-      }
-    } else {
-      renderGoogleButton();
-    }
-
-    renderSettings();
-  }
-
-  function renderGoogleButton() {
-    const wrap = document.getElementById("google-btn");
-    const status = document.getElementById("acc-status");
-    wrap.textContent = "";
-    status.textContent = "";
-    status.className = "prov-status";
-
-    const clientId = state.account.clientId;
-    if (!clientId) {
-      status.textContent = "Нажмите «Войти с Google», чтобы открыть браузер.";
-      return;
-    }
-
-    if (!window.google || !google.accounts || !google.accounts.id) {
-      status.textContent = "Загружаю Google-вход…";
-      setTimeout(renderGoogleButton, 600);
-      return;
-    }
-
-    try {
-      google.accounts.id.initialize({
-        client_id: clientId,
-        callback: onGoogleCredential,
-        auto_select: false,
-      });
-      google.accounts.id.renderButton(wrap, {
-        theme: "filled_black",
-        size: "large",
-        shape: "pill",
-        text: "continue_with",
-        locale: "ru",
-      });
-    } catch (e) {
-      status.textContent = "Ошибка Google-входа: " + e.message;
-      status.classList.add("err");
-    }
-  }
-
-  function onGoogleCredential(response) {
-    try {
-      const payload = decodeJwt(response.credential);
-      state.account.profile = {
-        sub: payload.sub,
-        name: payload.name || payload.given_name || "Google-пользователь",
-        email: payload.email || "",
-        picture: payload.picture || "",
-      };
-      saveState();
-      renderAccountState();
-    } catch (e) {
-      const status = document.getElementById("acc-status");
-      status.textContent = "Не удалось прочитать ответ Google: " + e.message;
-      status.classList.add("err");
-    }
-  }
-
-  function signOutAccount() {
-    if (window.google && google.accounts && google.accounts.id) {
-      try { google.accounts.id.disableAutoSelect(); } catch { /* ок */ }
-    }
-    state.account.profile = null;
-    saveState();
-    renderAccountState();
-  }
-
-  function decodeJwt(token) {
-    const part = token.split(".")[1];
-    const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
-    const json = decodeURIComponent(
-      atob(b64)
-        .split("")
-        .map((c) => "%" + c.charCodeAt(0).toString(16).padStart(2, "0"))
-        .join("")
-    );
-    return JSON.parse(json);
   }
 
   /* ---------- Правила ---------- */
@@ -1187,6 +1080,14 @@
 
   function closeRulesModal() {
     document.getElementById("rules-modal").classList.add("hidden");
+  }
+
+  function openApiGuideModal() {
+    document.getElementById("api-guide-modal").classList.remove("hidden");
+  }
+
+  function closeApiGuideModal() {
+    document.getElementById("api-guide-modal").classList.add("hidden");
   }
 
   async function saveRules() {
@@ -1883,7 +1784,7 @@
       document.getElementById("warning-modal").classList.add("hidden");
     });
 
-    // Ящик (свайп вправо)
+    // Ящик (свайп вправо открыть, свайп влево закрыть)
     document.getElementById("btn-drawer").addEventListener("click", openDrawer);
     document.getElementById("drawer-chats").addEventListener("click", () => { closeDrawer(); showScreen("chats"); });
     document.getElementById("drawer-new-chat").addEventListener("click", () => { closeDrawer(); createChat(); });
@@ -1906,11 +1807,37 @@
       touchStart = null;
     }, { passive: true });
 
+    const drawer = document.getElementById("drawer");
+    let drawerTouchStart = null;
+    drawer.addEventListener("touchstart", (e) => {
+      const t = e.changedTouches[0];
+      drawerTouchStart = { x: t.clientX, y: t.clientY };
+    }, { passive: true });
+    drawer.addEventListener("touchend", (e) => {
+      if (!drawerTouchStart) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - drawerTouchStart.x;
+      const dy = Math.abs(t.clientY - drawerTouchStart.y);
+      if (dx < -60 && dy < 60) closeDrawer();
+      drawerTouchStart = null;
+    }, { passive: true });
+
     // Уровень мышления
     document.getElementById("reasoning-select").addEventListener("change", (e) => {
       state.settings.reasoningLevel = e.target.value;
       saveState();
       showToast(e.target.value ? "Уровень мышления: " + e.target.value : "Уровень мышления: авто");
+    });
+
+    // Режим задачи: Обычный / План / Билд
+    document.getElementById("mode-select").addEventListener("change", (e) => {
+      const chat = activeChat();
+      if (!chat) return;
+      chat.mode = e.target.value || "none";
+      chat.updatedAt = new Date().toISOString();
+      saveState();
+      const labels = { none: "Обычный", plan: "План: только задачи, без изменений", build: "Билд: выполняем план" };
+      showToast("Режим: " + (labels[chat.mode] || chat.mode));
     });
 
     // Сеть
@@ -1932,6 +1859,9 @@
     document.getElementById("rules-reset").addEventListener("click", resetRules);
     document.getElementById("rules-close").addEventListener("click", closeRulesModal);
     document.querySelector("#rules-modal .modal-backdrop").addEventListener("click", closeRulesModal);
+    document.getElementById("row-api-guide").addEventListener("click", openApiGuideModal);
+    document.getElementById("api-guide-close").addEventListener("click", closeApiGuideModal);
+    document.querySelector("#api-guide-modal .modal-backdrop").addEventListener("click", closeApiGuideModal);
 
     // Провайдер
     document.getElementById("row-provider").addEventListener("click", openProviderModal);
@@ -1944,23 +1874,6 @@
     document.getElementById("prov-test").addEventListener("click", testProvider);
     document.getElementById("prov-clear").addEventListener("click", clearProvider);
     document.querySelector("#provider-modal .modal-backdrop").addEventListener("click", closeProviderModal);
-
-    // Аккаунт
-    document.getElementById("row-account").addEventListener("click", openAccountModal);
-    document.getElementById("acc-close").addEventListener("click", closeAccountModal);
-    document.getElementById("acc-google-browser").addEventListener("click", () => {
-      const url = "https://accounts.google.com/";
-      if (hasNative() && typeof window.ZilerNative.openUrl === "function") {
-        window.ZilerNative.openUrl(url);
-        const st = document.getElementById("acc-status");
-        st.textContent = "Открываю браузер Google…";
-        st.className = "prov-status ok";
-      } else {
-        window.open(url, "_blank");
-      }
-    });
-    document.getElementById("acc-signout").addEventListener("click", signOutAccount);
-    document.querySelector("#account-modal .modal-backdrop").addEventListener("click", closeAccountModal);
 
     // Данные
     document.getElementById("row-export").addEventListener("click", exportChats);
