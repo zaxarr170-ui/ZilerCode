@@ -473,10 +473,26 @@
       <div class="modal-sheet">
         <div class="modal-handle"></div>
         <button id="menu-rename" class="settings-row">Переименовать</button>
+        <button id="menu-export" class="settings-row">Экспорт чата</button>
+        <button id="menu-import" class="settings-row">Импорт чата</button>
         <button id="menu-delete" class="settings-row danger">Удалить чат</button>
         <button id="menu-cancel" class="modal-close">Отмена</button>
       </div>
     </div>
+
+    <!-- ===== Меню сообщения ===== -->
+    <div id="msg-menu" class="modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-sheet">
+        <div class="modal-handle"></div>
+        <button id="msg-menu-copy" class="settings-row">Копировать</button>
+        <button id="msg-menu-retry" class="settings-row">Повторить</button>
+        <button id="msg-menu-delete" class="settings-row danger">Удалить</button>
+        <button id="msg-menu-cancel" class="modal-close">Отмена</button>
+      </div>
+    </div>
+
+    <input id="import-chat-input" type="file" accept="application/json,.json" class="file-input-hidden">
 
   </div>
   <script src="js/app.js"></script>
