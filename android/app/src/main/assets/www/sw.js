@@ -1,4 +1,4 @@
-const CACHE = "zilercode-v34";
+const CACHE = "zilercode-v35";
 const ASSETS = [
   "./",
   "./index.html",
@@ -25,13 +25,18 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin) return;
-  // API и файловые вызовы всегда идут в сеть — иначе кэш показывает старый UI/ответы.
-  if (url.pathname === "/health" || url.pathname.startsWith("/v1/") || url.pathname.startsWith("/fs/")) return;
+  if (e.request.method !== "GET") return;
+  // API, файлы и статус консоли всегда идут в сеть, их нельзя кэшировать.
+  const p = url.pathname;
+  if (p === "/health" || p.startsWith("/v1/") || p.startsWith("/fs/") || p.startsWith("/console/") || p.startsWith("/ext/")) return;
+  // Сначала сеть (чтобы после обновления APK не залипал старый UI), кэш — запасной вариант.
   e.respondWith(
-    caches.match(e.request).then((cached) => cached || fetch(e.request).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
+    fetch(e.request).then((res) => {
+      if (res.ok) {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
+      }
       return res;
-    }).catch(() => cached))
+    }).catch(() => caches.match(e.request))
   );
 });

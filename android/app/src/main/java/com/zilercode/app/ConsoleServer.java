@@ -63,7 +63,6 @@ public class ConsoleServer {
     public void start() {
         if (running) return;
         try {
-            opencode.start();
             IOException last = null;
             // Если порт занят другой консолью, тихо уходим на следующий свободный.
             for (int candidate = BASE_PORT; candidate < BASE_PORT + 10; candidate++) {
@@ -83,6 +82,8 @@ public class ConsoleServer {
             if (server == null) throw last != null ? last : new IOException("no free port");
             running = true;
             pool.execute(this::acceptLoop);
+            // Тяжёлый запуск opencode — в фоне, чтобы не вешать UI-поток.
+            pool.execute(opencode::start);
             Log.i(TAG, "console ready @ http://127.0.0.1:" + port + "/");
         } catch (Exception e) {
             Log.e(TAG, "cannot start console", e);
@@ -119,6 +120,8 @@ public class ConsoleServer {
         byte[] body;
         String authorization;
         String contentType;
+        String host;
+        String origin;
     }
 
     private void handle(Socket socket) {
@@ -156,7 +159,21 @@ public class ConsoleServer {
                     req.authorization = value;
                 } else if (name.equals("content-type")) {
                     req.contentType = value;
+                } else if (name.equals("host")) {
+                    req.host = value;
+                } else if (name.equals("origin")) {
+                    req.origin = value;
                 }
+            }
+
+            if (length < 0 || length > MAX_BODY) {
+                sendJson(out, 413, "{\"error\":\"Слишком большой запрос\"}");
+                return;
+            }
+            // Защита от чужих страниц и DNS-rebinding: принимаем только свой хост и свой origin.
+            if (!requestAllowed(req)) {
+                sendJson(out, 403, "{\"error\":\"forbidden origin\"}");
+                return;
             }
 
             req.body = length > 0 ? readExact(in, length) : new byte[0];
@@ -170,6 +187,20 @@ public class ConsoleServer {
         } catch (Exception e) {
             Log.w(TAG, "handle: " + e.getMessage());
         }
+    }
+
+    private static final int MAX_BODY = 32 << 20;
+
+    private boolean requestAllowed(Request req) {
+        if (req.host != null) {
+            String h = req.host.toLowerCase(Locale.ROOT);
+            if (!(h.equals("127.0.0.1") || h.startsWith("127.0.0.1:") || h.equals("localhost") || h.startsWith("localhost:"))) return false;
+        }
+        if (req.origin != null && !req.origin.isEmpty() && !req.origin.equals("null")) {
+            String o = req.origin.toLowerCase(Locale.ROOT);
+            return o.equals("http://127.0.0.1:" + port) || o.equals("http://localhost:" + port);
+        }
+        return true;
     }
 
     private void route(Request req, OutputStream out) throws IOException {
@@ -221,7 +252,7 @@ public class ConsoleServer {
         }
 
         if (p.startsWith("/v1/")) {
-            sendJson(out, 404, "{\"error\":{\"message\":\"Unknown endpoint: " + p + "\"}}");
+            sendJson(out, 404, "{\"error\":{\"message\":" + JSONObject.quote("Unknown endpoint: " + p) + "}}");
             return;
         }
 
@@ -289,6 +320,8 @@ public class ConsoleServer {
         } catch (Exception e) {
             Log.e(TAG, "opencode chat failed", e);
             sendSse(out, "error", String.valueOf(e.getMessage()));
+            // Явно закрываем поток, иначе клиент примет ошибку модели за обрыв сети.
+            sendSse(out, "done", "");
         }
 
         out.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
@@ -322,6 +355,9 @@ public class ConsoleServer {
             out.write(b);
             out.write("\r\n".getBytes(StandardCharsets.US_ASCII));
             out.flush();
+        } catch (IOException e) {
+            // Клиент ушёл (нажали «Стоп»): сообщаем вызывающему, чтобы остановить генерацию.
+            throw new IllegalStateException("client disconnected", e);
         } catch (Exception e) {
             Log.w(TAG, "sse: " + e.getMessage());
         }
@@ -341,6 +377,7 @@ public class ConsoleServer {
 
         for (String base : bases) {
             HttpURLConnection c = null;
+            boolean started = false;
             try {
                 c = (HttpURLConnection) new URL(base + "/chat/completions").openConnection();
                 c.setRequestMethod("POST");
@@ -372,6 +409,7 @@ public class ConsoleServer {
                 }
 
                 String type = c.getContentType();
+                started = true;
                 out.write(("HTTP/1.1 200 OK\r\n").getBytes(StandardCharsets.US_ASCII));
                 out.write(("Content-Type: " + (type != null ? type : "application/json") + "\r\n").getBytes(StandardCharsets.US_ASCII));
                 out.write(cors());
@@ -394,12 +432,14 @@ public class ConsoleServer {
             } catch (Exception e) {
                 last = e;
                 if (c != null) c.disconnect();
+                // Заголовки уже отправлены — второй ответ в тот же сокет писать нельзя.
+                if (started) return;
                 Log.w(TAG, "chat via " + base + ": " + e.getMessage());
             }
         }
 
         String msg = last != null ? last.getMessage() : "no backend";
-        sendJson(out, 502, "{\"error\":{\"message\":" + jsonEscape(String.valueOf(msg)) + "}}");
+        sendJson(out, 502, "{\"error\":{\"message\":" + JSONObject.quote(String.valueOf(msg)) + "}}");
     }
 
     /* ---------- Внешние API-ключи (Gemini / OpenRouter) ---------- */
@@ -510,7 +550,7 @@ public class ConsoleServer {
                 String rel = param(req.query, "path");
                 DocumentFile file = resolve(root, rel);
                 if (file == null || !file.isFile()) throw new Exception("Файл не найден: " + rel);
-                byte[] data = readFully(ctx.getContentResolver().openInputStream(file.getUri()), 4 << 20);
+                byte[] data = readStrict(ctx.getContentResolver().openInputStream(file.getUri()), 4 << 20);
                 JSONObject o = new JSONObject();
                 o.put("path", rel);
                 o.put("content", new String(data, StandardCharsets.UTF_8));
@@ -549,6 +589,8 @@ public class ConsoleServer {
             }
 
             if (path.equals("/fs/delete")) {
+                // Пустой путь = корень выбранной папки. Удалять его нельзя.
+                if (splitPath(rel) == null) throw new Exception("Некорректный путь (корень удалять нельзя): " + rel);
                 DocumentFile file = resolve(root, rel);
                 if (file == null) throw new Exception("Файл не найден: " + rel);
                 if (!file.delete()) throw new Exception("Не удалось удалить");
@@ -624,7 +666,7 @@ public class ConsoleServer {
             byte[] data = readFully(is, 8 << 20);
             sendBytes(out, 200, contentType(asset), data);
         } catch (IOException e) {
-            sendJson(out, 404, "{\"error\":\"not found: " + path + "\"}");
+            sendJson(out, 404, "{\"error\":" + JSONObject.quote("not found: " + path) + "}");
         }
     }
 
@@ -643,10 +685,8 @@ public class ConsoleServer {
     /* ---------- Утилиты ---------- */
 
     private static byte[] cors() {
-        return ("Access-Control-Allow-Origin: *\r\n" +
-                "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
-                "Access-Control-Allow-Headers: Content-Type, Authorization, X-Conversation-Id\r\n")
-                .getBytes(StandardCharsets.US_ASCII);
+        // CORS отключён: UI и API на одном origin, чужим страницам доступ не нужен.
+        return new byte[0];
     }
 
     private static void sendJson(OutputStream out, int code, String body) throws IOException {
@@ -694,6 +734,21 @@ public class ConsoleServer {
             left -= n;
         }
         return b.toByteArray();
+    }
+
+    /** Как readFully, но вместо тихого обрезания бросает ошибку (иначе модель запишет обрезок обратно). */
+    private static byte[] readStrict(InputStream in, int limit) throws IOException {
+        if (in == null) throw new IOException("Не удалось открыть файл");
+        try (InputStream is = in) {
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) != -1) {
+                b.write(buf, 0, n);
+                if (b.size() > limit) throw new IOException("Файл больше " + (limit >> 20) + " МБ — читать нельзя, иначе он будет обрезан");
+            }
+            return b.toByteArray();
+        }
     }
 
     private static byte[] readFully(InputStream in, int limit) throws IOException {

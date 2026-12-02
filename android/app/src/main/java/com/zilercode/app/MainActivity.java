@@ -9,6 +9,10 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.WebResourceRequest;
+import android.widget.Toast;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import android.webkit.ValueCallback;
 import org.json.JSONObject;
 import java.util.concurrent.CountDownLatch;
@@ -24,6 +28,8 @@ public class MainActivity extends AppCompatActivity {
     private ActivityResultLauncher<String[]> imagePicker;
     private ValueCallback<Uri[]> filePathCallback;
     private String folderUri = "";
+    private ActivityResultLauncher<String> saver;
+    private String pendingSave = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -48,7 +54,22 @@ public class MainActivity extends AppCompatActivity {
                     }
                 });
 
-        // WebView <input type="file" accept="image/*"> без этого не открывает галерею.
+        // Сохранение файлов из веб-части: blob-скачивание в WebView не работает, поэтому системный диалог.
+        saver = registerForActivityResult(
+                new ActivityResultContracts.CreateDocument("*/*"),
+                uri -> {
+                    if (uri == null) return;
+                    try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
+                        os.write(pendingSave.getBytes(StandardCharsets.UTF_8));
+                        Toast.makeText(this, "Файл сохранён", Toast.LENGTH_SHORT).show();
+                    } catch (Exception e) {
+                        Toast.makeText(this, "Не удалось сохранить: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    } finally {
+                        pendingSave = "";
+                    }
+                });
+
+        // WebView <input type="file"> без этого не открывает системный выбор файла.
         imagePicker = registerForActivityResult(
                 new ActivityResultContracts.OpenDocument(),
                 uri -> {
@@ -75,15 +96,35 @@ public class MainActivity extends AppCompatActivity {
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
-        s.setAllowFileAccess(true);
+        // UI грузится по http с встроенного сервера, доступ к file:// не нужен.
+        s.setAllowFileAccess(false);
         s.setAllowContentAccess(true);
-        s.setAllowFileAccessFromFileURLs(true);
-        s.setAllowUniversalAccessFromFileURLs(true);
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
 
         webView.addJavascriptInterface(new JsBridge(), "ZilerNative");
-        webView.setWebViewClient(new WebViewClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri u = request.getUrl();
+                String host = u.getHost();
+                boolean mine = ("127.0.0.1".equals(host) || "localhost".equals(host)) && u.getPort() == console.port();
+                if (mine) return false;
+                // Внешние ссылки открываем в браузере, а не в WebView: у чужой страницы не должно быть моста ZilerNative.
+                String scheme = u.getScheme();
+                if ("http".equals(scheme) || "https".equals(scheme)) {
+                    try {
+                        Intent i = new Intent(Intent.ACTION_VIEW, u);
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                    } catch (Exception ignored) {
+                    }
+                }
+                return true;
+            }
+        });
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
@@ -91,7 +132,19 @@ public class MainActivity extends AppCompatActivity {
                 if (filePathCallback != null) filePathCallback.onReceiveValue(null);
                 filePathCallback = callback;
                 try {
-                    imagePicker.launch(new String[]{"image/*"});
+                    // Раньше всегда image/*, из-за чего нельзя было выбрать .json и текстовые файлы.
+                    boolean onlyImages = false;
+                    String[] accept = params != null ? params.getAcceptTypes() : null;
+                    if (accept != null) {
+                        int total = 0, images = 0;
+                        for (String a : accept) {
+                            if (a == null || a.trim().isEmpty()) continue;
+                            total++;
+                            if (a.trim().startsWith("image/")) images++;
+                        }
+                        onlyImages = total > 0 && total == images;
+                    }
+                    imagePicker.launch(onlyImages ? new String[]{"image/*"} : new String[]{"*/*"});
                 } catch (Exception e) {
                     filePathCallback.onReceiveValue(null);
                     filePathCallback = null;
@@ -117,6 +170,17 @@ public class MainActivity extends AppCompatActivity {
             runOnUiThread(() -> {
                 try {
                     folderPicker.launch(null);
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void saveText(String name, String text) {
+            runOnUiThread(() -> {
+                try {
+                    pendingSave = text == null ? "" : text;
+                    saver.launch(name == null || name.isEmpty() ? "file.txt" : name);
                 } catch (Exception ignored) {
                 }
             });
@@ -195,10 +259,15 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else {
+        if (webView == null) {
             super.onBackPressed();
+            return;
         }
+        // Сначала просим веб-часть закрыть модалку/меню или вернуться к списку чатов.
+        webView.evaluateJavascript("(function(){return !!(window.ZilerBack && window.ZilerBack());})()", v -> {
+            if ("true".equals(v)) return;
+            if (webView.canGoBack()) webView.goBack();
+            else finish();
+        });
     }
 }

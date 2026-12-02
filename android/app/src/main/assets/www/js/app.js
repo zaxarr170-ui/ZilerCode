@@ -15,7 +15,6 @@
     { id: "beam-free", name: "Beam Free", ctx: "1M", vision: true, thinking: false, levels: [] },
     { id: "mimo-v2-6-flash-free", name: "MiMo-V2.6-Flash Free", ctx: "200k", vision: false, thinking: true, levels: ["low", "medium"] },
     { id: "nemotron-3-5-lightning-free", name: "Nemotron 3.5 Lightning Free", ctx: "262k", vision: true, thinking: true, levels: ["low", "medium", "high"] },
-    { id: "biq-pickle", name: "Biq Pickle", ctx: "—", vision: true, thinking: true, levels: ["low", "medium", "high"] },
     { id: "big-pickle", name: "Big Pickle (Zen)", ctx: "—", vision: true, thinking: true, levels: ["low", "medium", "high"] },
   ];
 
@@ -201,6 +200,23 @@
     if (n < 1024) return n + " B";
     if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KiB";
     return (n / (1024 * 1024)).toFixed(1) + " MiB";
+  }
+
+  // Сохранение файла: в APK — системный диалог «Сохранить как», в браузере — обычная ссылка.
+  function saveDownload(name, text, mime) {
+    if (hasNative() && typeof window.ZilerNative.saveText === "function") {
+      window.ZilerNative.saveText(name, text);
+      return;
+    }
+    const blob = new Blob([text], { type: mime || "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
 
   let activityTimer = null;
@@ -417,16 +433,8 @@
         })),
       },
     };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
     const safe = (chat.title || "chat").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "chat";
-    a.href = url;
-    a.download = safe + ".zilercode.json";
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveDownload(safe + ".zilercode.json", JSON.stringify(data, null, 2), "application/json");
     showToast("Чат экспортирован");
   }
 
@@ -812,33 +820,39 @@
 
   function buildMessages(chat) {
     const messages = [];
-    // Порядок: пользовательские правила -> системные инструменты приложения -> скрытый хвост (BUILTIN+режим) в сообщениях.
+    // Порядок: правила пользователя -> справка приложения (один раз) -> инструменты.
     if (rulesText) messages.push({ role: "system", content: rulesText });
+    messages.push({ role: "system", content: BUILTIN_RULES });
     const tools = toolRulesText();
     if (tools) messages.push({ role: "system", content: tools });
+    // Режим (план/билд) нужен только на текущий ход, поэтому дописываем его
+    // лишь к последнему сообщению пользователя, а не к каждому в истории.
     const modeText = modeRulesText(chat);
-    const hiddenTail = [BUILTIN_RULES, modeText].filter(Boolean).join("\n\n");
-    for (const m of chat.messages) {
+    let lastUser = -1;
+    chat.messages.forEach((m, i) => { if (m.role === "user") lastUser = i; });
+    chat.messages.forEach((m, i) => {
+      const tail = (modeText && i === lastUser) ? "\n\n" + modeText : "";
       if (m.role === "user") {
         if (Array.isArray(m.images) && m.images.length) {
           const content = [];
-          const text = ((m.text && m.text !== "[Изображение]") ? m.text : "Что на изображении?") + "\n\n" + hiddenTail;
+          const text = ((m.text && m.text !== "[Изображение]") ? m.text : "Что на изображении?") + tail;
           content.push({ type: "text", text });
           for (const src of m.images) content.push({ type: "image_url", image_url: { url: src } });
           messages.push({ role: "user", content });
         } else {
-          messages.push({ role: "user", content: (m.text || "") + "\n\n" + hiddenTail });
+          messages.push({ role: "user", content: (m.text || "") + tail });
         }
       } else if (m.role === "assistant") {
-        messages.push({ role: "assistant", content: m.text || "" });
+        if (m.text) messages.push({ role: "assistant", content: m.text }); // пустые не отправляем
       }
-    }
+    });
     return messages;
   }
 
   // Ищем сбалансированные JSON-объекты с полем "tool" — model может обернуть
   // их в ```json, а может вывести просто так. Всё остальное оставляем как текст.
   function extractToolCalls(text) {
+    if (!toolRulesText()) return []; // папка не выбрана — это обычный текст, не вызовы
     const found = [];
     let i = 0;
     while (i < text.length) {
@@ -875,6 +889,7 @@
   }
 
   function maskToolText(raw) {
+    if (!toolRulesText()) return String(raw).trim();
     let s = raw;
     for (const call of extractToolCalls(s)) s = s.replace(call.raw, " ");
     // Прячем незакрытый блок, который только начал выводиться
@@ -919,6 +934,13 @@
       }
     }
 
+    if ((tool === "write" || tool === "mkdir" || tool === "delete") && !path.replace(/[\\/]+/g, "").trim()) {
+      return "[" + tool + "] ошибка: нужен непустой путь внутри папки.";
+    }
+    if (tool === "delete") {
+      const okDel = await askConfirm("Удалить из выбранной папки?\n\n" + path);
+      if (!okDel) return "[delete] пользователь отказал";
+    }
     if (!(await ensureNetwork())) return "[" + tool + "] ошибка: нет соединения. Действие НЕ выполнено, результат не выдуман.";
     try {
       let url, options;
@@ -958,7 +980,7 @@
     if (!usage) { return; }
     const total = usage.total_tokens || ((usage.prompt_tokens || 0) + (usage.completion_tokens || 0));
     const prompt = usage.prompt_tokens;
-    const m = getModel();
+    const m = modelById(state.settings.modelId);
     const fmt = (n) => n >= 1000000 ? (n / 1000000).toFixed(1).replace(/\.0$/, "") + "M" : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : String(n);
     if (total) {
       const limit = m && m.ctx && m.ctx !== "—" ? m.ctx : "";
@@ -1047,7 +1069,7 @@
           try {
             const chunk = JSON.parse(payload);
             if (chunk.usage) usage = chunk.usage;
-            if (chunk.event === "compact" || /сжат/i.test(String(deltaCompact(chunk)))) {
+            if (chunk.event === "compact") {
               showToast("Сжатие контекста выполнено");
               const ctx = document.getElementById("ctx-chip");
               if (ctx) ctx.textContent = "контекст: сжат";
@@ -1180,6 +1202,10 @@
     } catch (e) {
       const lastA = chat.messages[chat.messages.length - 1];
       if (lastA && lastA.role === "assistant" && lastA.pending) lastA.pending = false;
+      if (lastA && lastA.role === "assistant" && !lastA.text && !lastA.reasoning
+          && !(lastA.actions && lastA.actions.length) && !(e && e.name === "AbortError")) {
+        chat.messages.pop(); // пустой «призрак» не оставляем в истории
+      }
       if (e && e.name === "AbortError") {
         const last = chat.messages[chat.messages.length - 1];
         if (last && last.role === "assistant") {
@@ -1498,6 +1524,7 @@
       if (ulm || olm) {
         flushPara();
         const ordered = !!olm;
+        const startNum = ordered ? Number(olm[2]) : 1;
         const tag = ordered ? "ol" : "ul";
         const items = [];
         while (i < lines.length) {
@@ -1507,7 +1534,7 @@
           i++;
         }
         i--;
-        out.push(`<${tag} class="md-list">${items.map((it) => "<li>" + inlineMd(it) + "</li>").join("")}</${tag}>`);
+        out.push(`<${tag} class="md-list"${ordered && startNum !== 1 ? ` start="${startNum}"` : ""}>${items.map((it) => "<li>" + inlineMd(it) + "</li>").join("")}</${tag}>`);
         continue;
       }
 
@@ -1724,6 +1751,8 @@
 
     const addGroup = (title, items, external) => {
       if (!items.length) return;
+      if (modelFilter === "console" && external) return;
+      if (modelFilter === "gemini" && title !== "Google Gemini") return;
       const h = document.createElement("li");
       h.className = "model-group";
       h.textContent = title;
@@ -1857,14 +1886,14 @@
   }
 
   function exportChats() {
-    const data = JSON.stringify(state, null, 2);
-    const blob = new Blob([data], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `zilercode-chats-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    // Ключи в экспорт не попадают.
+    const safeState = {
+      ...state,
+      apiKeys: (state.apiKeys || []).map((k) => ({ provider: k.provider, models: k.models })),
+      settings: { ...state.settings, provider: { ...state.settings.provider, apiKey: "" } },
+    };
+    saveDownload(`zilercode-chats-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(safeState, null, 2), "application/json");
+    showToast("Экспорт готов (без API-ключей)");
   }
 
   function clearChats() {
@@ -1913,8 +1942,11 @@
       input.style.height = Math.min(input.scrollHeight, 120) + "px";
     });
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        // На телефоне Enter = новая строка, отправка кнопкой.
+        if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) return;
         e.preventDefault();
+        if (currentAbort) return; // Enter во время ответа больше не обрывает генерацию
         document.getElementById("composer").requestSubmit();
       }
     });
@@ -1965,11 +1997,7 @@
     });
     document.getElementById("btn-file-save").addEventListener("click", () => {
       const name = currentFileName || "file.txt";
-      const blob = new Blob([document.getElementById("file-editor").value], { type: "text/plain;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = name; a.click();
-      URL.revokeObjectURL(url);
+      saveDownload(name, document.getElementById("file-editor").value, "text/plain;charset=utf-8");
     });
     document.getElementById("btn-file-clear").addEventListener("click", () => {
       currentFileName = "";
@@ -2248,6 +2276,24 @@
   }
 
   /* ---------- Старт ---------- */
+
+  // Нативная кнопка «Назад»: сначала закрываем верхний слой, потом уходим на список чатов.
+  // true = обработали сами, false = можно закрывать приложение.
+  window.ZilerBack = () => {
+    const confirmModal = document.getElementById("confirm-modal");
+    if (confirmModal && !confirmModal.classList.contains("hidden")) {
+      document.getElementById("confirm-no").click();
+      return true;
+    }
+    const viewer = document.getElementById("image-viewer");
+    if (viewer && !viewer.classList.contains("hidden")) { closeImageViewer(); return true; }
+    const modal = document.querySelector(".modal:not(.hidden)");
+    if (modal) { modal.classList.add("hidden"); return true; }
+    const drawer = document.getElementById("drawer");
+    if (drawer && !drawer.classList.contains("hidden")) { closeDrawer(); return true; }
+    if (currentScreen !== "chats") { showScreen("chats"); return true; }
+    return false;
+  };
 
   const onViewportChange = () => {
     if (currentScreen === "chat") scrollMessagesToBottom();

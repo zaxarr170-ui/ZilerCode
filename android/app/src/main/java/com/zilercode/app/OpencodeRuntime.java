@@ -26,6 +26,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -399,9 +401,13 @@ public class OpencodeRuntime {
 
         ArrayBlockingQueue<Object[]> q = new ArrayBlockingQueue<>(2048);
         AtomicReference<Exception> eventError = new AtomicReference<>();
-        Thread events = new Thread(() -> readEvents(sid, q, eventError), "zc-events");
+        CountDownLatch eventsReady = new CountDownLatch(1);
+        AtomicReference<HttpURLConnection> eventsConn = new AtomicReference<>();
+        Thread events = new Thread(() -> readEvents(sid, q, eventError, eventsReady, eventsConn), "zc-events");
         events.setDaemon(true);
         events.start();
+        // Ждём подписку на события, иначе начало ответа теряется.
+        eventsReady.await(3, TimeUnit.SECONDS);
 
         AtomicReference<String> result = new AtomicReference<>();
         AtomicReference<Exception> askError = new AtomicReference<>();
@@ -426,13 +432,28 @@ public class OpencodeRuntime {
                 String kind = (String) e[0];
                 String delta = (String) e[1];
                 if (kind.isEmpty() || delta.isEmpty()) continue;
-                sink.emit(kind, delta);
-                emitted.put(kind, emitted.get(kind) + delta);
+                try {
+                    sink.emit(kind, delta);
+                } catch (RuntimeException gone) {
+                    // Клиент отключился («Стоп»): останавливаем генерацию на стороне opencode.
+                    abortSession(sid);
+                    throw gone;
+                }
+                if (emitted.containsKey(kind)) emitted.put(kind, emitted.get(kind) + delta);
             }
             worker.join(1000);
         } finally {
             events.interrupt();
+            HttpURLConnection ec = eventsConn.get();
+            if (ec != null) ec.disconnect();
         }
+
+        if (worker.isAlive()) {
+            abortSession(sid);
+            deleteSession(sid);
+            throw new Exception("Таймаут: модель не ответила за 10 минут");
+        }
+        deleteSession(sid);
 
         if (askError.get() != null) throw askError.get();
         if (eventError.get() != null) Log.w(TAG, "events: " + eventError.get().getMessage());
@@ -443,24 +464,28 @@ public class OpencodeRuntime {
             for (String kind : new String[]{"reasoning", "text"}) {
                 String all = full.get(kind);
                 String got = emitted.get(kind);
-                if (all != null && !all.isEmpty() && !all.startsWith(got)) {
-                    String tail = all.startsWith(got) ? all.substring(got.length()) : all;
-                    sink.emit(kind, tail);
+                // Дописываем только недостающий хвост. Раньше условие было перевёрнуто:
+                // хвост терялся, а при расхождении весь текст выводился второй раз.
+                if (all != null && !all.isEmpty() && all.startsWith(got) && all.length() > got.length()) {
+                    sink.emit(kind, all.substring(got.length()));
                 }
             }
         }
         sink.emit("done", "");
     }
 
-    private void readEvents(String sid, ArrayBlockingQueue<Object[]> q, AtomicReference<Exception> error) {
+    private void readEvents(String sid, ArrayBlockingQueue<Object[]> q, AtomicReference<Exception> error,
+                            CountDownLatch ready, AtomicReference<HttpURLConnection> connRef) {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(base() + "/event").openConnection();
+            connRef.set(c);
             c.setRequestMethod("GET");
             c.setRequestProperty("Accept", "text/event-stream");
             c.setConnectTimeout(10000);
             c.setReadTimeout(660000);
             try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
+                ready.countDown();
                 HashMap<String, String> types = new HashMap<>();
                 HashMap<String, String> pending = new HashMap<>();
                 String line;
@@ -508,8 +533,17 @@ public class OpencodeRuntime {
         } catch (Exception e) {
             error.set(e);
         } finally {
+            ready.countDown();
             if (c != null) c.disconnect();
         }
+    }
+
+    private void abortSession(String sid) {
+        try { request("POST", "/session/" + sid + "/abort", "{}", 5000); } catch (Exception ignored) { }
+    }
+
+    private void deleteSession(String sid) {
+        try { request("DELETE", "/session/" + sid, null, 5000); } catch (Exception ignored) { }
     }
 
     private void offer(ArrayBlockingQueue<Object[]> q, String kind, String delta) {
@@ -545,6 +579,31 @@ public class OpencodeRuntime {
         return out;
     }
 
+    /** content бывает строкой или массивом частей (текст + картинки). Раньше массив уходил в промпт сырым JSON с base64. */
+    private static String contentText(JSONObject m) {
+        JSONArray arr = m.optJSONArray("content");
+        if (arr == null) return m.optString("content", "");
+        StringBuilder sb = new StringBuilder();
+        int images = 0;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject part = arr.optJSONObject(i);
+            if (part == null) continue;
+            String type = part.optString("type");
+            if ("text".equals(type)) {
+                if (sb.length() > 0) sb.append("\n");
+                sb.append(part.optString("text"));
+            } else if ("image_url".equals(type)) {
+                images++;
+            }
+        }
+        if (images > 0) {
+            if (sb.length() > 0) sb.append("\n");
+            sb.append("[К сообщению приложено изображений: ").append(images)
+              .append(". Встроенный транспорт пока не передаёт картинки модели.]");
+        }
+        return sb.toString();
+    }
+
     private static String toPrompt(JSONArray messages) {
         StringBuilder systems = new StringBuilder();
         StringBuilder lines = new StringBuilder();
@@ -552,7 +611,7 @@ public class OpencodeRuntime {
             JSONObject m = messages.optJSONObject(i);
             if (m == null) continue;
             String role = m.optString("role");
-            String text = m.optString("content");
+            String text = contentText(m);
             if (text.isEmpty()) continue;
             if ("system".equals(role)) {
                 if (systems.length() > 0) systems.append("\n\n");
