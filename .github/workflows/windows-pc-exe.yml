@@ -1,0 +1,65 @@
+name: Build Windows PC EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "pc/**"
+      - ".github/workflows/windows-pc-exe.yml"
+      - "android/app/src/main/assets/www/**"
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller
+
+      - name: Prepare PC package
+        shell: pwsh
+        run: |
+          if (Test-Path pc/www) { Remove-Item -Recurse -Force pc/www }
+          New-Item -ItemType Directory -Force -Path pc/www | Out-Null
+          Copy-Item -Recurse -Force android/app/src/main/assets/www/* pc/www/
+          Copy-Item -Force rules.md pc/rules.md
+
+      - name: Build EXE
+        shell: pwsh
+        working-directory: pc
+        run: |
+          pyinstaller --noconfirm --clean --onefile --name ZilerCode-PC --add-data "www;www" server.py
+
+      - name: Package artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-pc | Out-Null
+          Copy-Item -Force pc/dist/ZilerCode-PC.exe dist-pc/ZilerCode-PC.exe
+          Copy-Item -Force pc/rules.md dist-pc/rules.md
+          Copy-Item -Force README.md dist-pc/README-ZilerCode.md
+          @"
+          ZilerCode PC 1.0.0 (Windows EXE)
+
+          Запуск: двойной клик по ZilerCode-PC.exe
+          Откроется браузер на http://127.0.0.1:8795/
+          Чтобы остановить - закрой окно консоли.
+
+          Пользовательские правила настраиваются внутри приложения (Настройки -> Правила для модели).
+          "@ | Set-Content -Encoding UTF8 dist-pc/README-PC.txt
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZilerCode-PC-Windows
+          path: dist-pc/**
+          if-no-files-found: error
